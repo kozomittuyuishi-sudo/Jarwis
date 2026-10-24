@@ -1,3 +1,6 @@
+import json
+import os
+from pathlib import Path
 import re
 import subprocess
 
@@ -12,16 +15,43 @@ def _strip_ansi(text: str) -> str:
 
 
 def ask_local_brain(message) -> str:
+    model = os.environ.get("JARWIS_OLLAMA_MODEL", "").strip()
+    if not model:
+        registry_path = Path(__file__).resolve().parents[1] / "configuration" / "brain_registry.json"
+        try:
+            registry = json.loads(registry_path.read_text(encoding="utf-8"))
+            model = next(
+                (
+                    brain.get("model")
+                    for brain in registry.get("brains", [])
+                    if brain.get("provider") == "local"
+                    and brain.get("enabled")
+                    and brain.get("model")
+                ),
+                "",
+            )
+        except (OSError, ValueError, TypeError):
+            model = ""
+    if not model:
+        raise RuntimeError(
+            "No local Ollama model is configured; set JARWIS_OLLAMA_MODEL."
+        )
+    try:
+        timeout = max(1, min(300, int(os.environ.get("JARWIS_OLLAMA_TIMEOUT", "60"))))
+    except ValueError:
+        timeout = 60
     result = subprocess.run(
-        ["ollama", "run", "qwen2.5:3b", message],
+        ["ollama", "run", model, str(message)],
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=60
+        timeout=timeout,
     )
 
     if result.returncode != 0:
-        raise RuntimeError(result.stderr.strip())
+        raise RuntimeError(
+            f"Ollama model request failed for {model} (exit {result.returncode})."
+        )
 
     reply = _strip_ansi(result.stdout).strip()
 

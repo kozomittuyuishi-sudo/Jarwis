@@ -188,6 +188,7 @@ class CognitiveEvaluator:
         thought: "Thought",
         request_unit: Any,
         working_memory: Optional[Any] = None,
+        conversation_context: Optional[Mapping[str, Any]] = None,
     ) -> "Thought":
         """Evaluate QUIPS's structure and resolve memory references before optional fallback."""
         understanding = getattr(request_unit, "understanding", None)
@@ -196,7 +197,10 @@ class CognitiveEvaluator:
             return thought
 
         thought.request_understanding = understanding
-        thought.semantic_reasoning_required = understanding.semantic_reasoning_required
+        thought.semantic_reasoning_required = (
+            understanding.semantic_reasoning_required
+            or getattr(request_unit, "confidence", None) == "low"
+        )
         thought.is_complete = understanding.is_complete
         thought.log(
             "evaluator",
@@ -273,12 +277,48 @@ class CognitiveEvaluator:
                 working_memory.build_context()
                 if working_memory is not None else {}
             )
+            if conversation_context:
+                context["recent_turns"] = list(
+                    conversation_context.get("recent_turns", [])[-6:]
+                )
             interpreted = self._semantic_reasoner(thought.raw_input, context)
-            thought.request_understanding = self._validate_semantic_interpretation(
-                understanding, interpreted,
-            )
+            (
+                thought.request_understanding,
+                thought.semantic_interpretation,
+            ) = self._validate_semantic_interpretation(understanding, interpreted)
             thought.is_complete = thought.request_understanding.is_complete
             thought.semantic_reasoning_required = False
+            semantic = thought.semantic_interpretation
+            unresolved_comparison = (
+                semantic["intent_category"] == "COMPARISON"
+                and any(
+                    re.search(r"\b(?:these|those|both|the two)\b", reference, re.I)
+                    for reference in semantic["references"]
+                )
+                and not context.get("recent_turns")
+                and len(semantic["entities"]) < 2
+            )
+            if (
+                semantic["clarification_needed"]
+                or semantic["confidence"] < 0.55
+                or semantic["intent_category"] == "UNKNOWN"
+                or unresolved_comparison
+            ):
+                thought.ask_for_clarification = True
+                thought.clarification_question = (
+                    semantic.get("clarification_question")
+                    or (
+                        "Which two approaches should I compare?"
+                        if unresolved_comparison else None
+                    )
+                    or "Could you clarify what you want me to interpret?"
+                )
+                thought.is_complete = False
+                thought.log(
+                    "semantic_reasoner",
+                    "Interpretation confidence is insufficient; clarification is required.",
+                )
+                return thought
             thought.log("semantic_reasoner", "Structured interpretation accepted; no operation executed.")
         elif thought.semantic_reasoning_required:
             thought.log("semantic_reasoner", "Semantic interpretation is required but no reasoner is configured.")
@@ -350,16 +390,136 @@ class CognitiveEvaluator:
     def _validate_semantic_interpretation(
         original: RequestUnderstanding,
         value: Mapping[str, Any],
-    ) -> RequestUnderstanding:
-        """Accept only structured interpretation fields; this layer cannot execute actions."""
+    ) -> tuple[RequestUnderstanding, Dict[str, Any]]:
+        """Validate an interpretation proposal without granting it execution authority."""
         if not isinstance(value, Mapping):
             raise TypeError("Semantic reasoner must return a structured mapping.")
         allowed = {
             "action", "target", "destination", "target_type", "domain", "desired_outcome",
             "references", "context_requirements", "missing_information", "is_complete",
+            "intent_category", "objective", "entities", "constraints",
+            "required_information", "required_tools", "clarification_needed",
+            "clarification_question", "confidence", "action_steps",
         }
         if set(value) - allowed:
             raise ValueError("Semantic reasoner returned unsupported interpretation fields.")
+        required = {
+            "intent_category", "objective", "entities", "references", "constraints",
+            "required_information", "required_tools", "clarification_needed",
+            "confidence", "action_steps",
+        }
+        missing_fields = required - set(value)
+        if missing_fields:
+            raise ValueError(
+                "Semantic reasoner omitted required interpretation fields: "
+                + ", ".join(sorted(missing_fields))
+            )
+
+        categories = {
+            "QUESTION", "INSTRUCTION", "ACTION", "PLANNING", "CONVERSATION",
+            "MEMORY", "CURRENT_INFORMATION", "COMPARISON", "EXPLANATION_STYLE",
+            "UNKNOWN",
+        }
+        intent_category = value["intent_category"]
+        if intent_category not in categories:
+            raise ValueError("Semantic reasoner returned an unsupported intent category.")
+        if not isinstance(value["objective"], str):
+            raise TypeError("Semantic objective must be a string.")
+        if not isinstance(value["clarification_needed"], bool):
+            raise TypeError("Semantic clarification_needed must be a boolean.")
+        confidence = value["confidence"]
+        if (
+            isinstance(confidence, bool)
+            or not isinstance(confidence, (int, float))
+            or not 0.0 <= float(confidence) <= 1.0
+        ):
+            raise ValueError("Semantic confidence must be a number from 0 to 1.")
+        if (
+            value.get("clarification_question") is not None
+            and not isinstance(value["clarification_question"], str)
+        ):
+            raise TypeError("Semantic clarification_question must be a string.")
+        if value.get("clarification_question") is not None and len(
+            value["clarification_question"]
+        ) > 500:
+            raise ValueError("Semantic clarification_question is too long.")
+        if not isinstance(value.get("action", original.action), str):
+            raise TypeError("Semantic action must be a string.")
+
+        def string_list(field: str) -> list[str]:
+            items = value[field]
+            if not isinstance(items, (list, tuple)) or any(
+                not isinstance(item, str) for item in items
+            ):
+                raise TypeError(f"Semantic {field} must be a list of strings.")
+            if len(items) > 20 or any(len(item) > 500 for item in items):
+                raise ValueError(f"Semantic {field} exceeds its size limit.")
+            return list(items)
+
+        entities = value["entities"]
+        if not isinstance(entities, (list, tuple)) or any(
+            not isinstance(entity, Mapping)
+            or set(entity) != {"name", "type"}
+            or not isinstance(entity["name"], str)
+            or not isinstance(entity["type"], str)
+            for entity in entities
+        ):
+            raise TypeError("Semantic entities must contain name/type string objects.")
+        if len(entities) > 20 or any(
+            len(entity["name"]) > 500 or len(entity["type"]) > 100
+            for entity in entities
+        ):
+            raise ValueError("Semantic entities exceed their size limit.")
+        action_steps = value["action_steps"]
+        step_operations = categories | {
+            "CREATE_FILE", "WRITE_FILE", "APPEND_FILE", "READ_FILE",
+            "LIST_DIRECTORY", "SEARCH_FILES", "NAVIGATE_DIRECTORY",
+        }
+        if not isinstance(action_steps, (list, tuple)) or len(action_steps) > 20:
+            raise TypeError("Semantic action_steps must be a bounded list of step objects.")
+        normalized_steps = []
+        for index, action_step in enumerate(action_steps):
+            if not isinstance(action_step, Mapping) or set(action_step) != {
+                "objective", "operation", "depends_on", "required_result",
+            }:
+                raise TypeError("Semantic action steps must have objective, operation, depends_on, and required_result.")
+            objective = action_step["objective"]
+            operation = action_step["operation"]
+            required_result = action_step["required_result"]
+            dependencies = action_step["depends_on"]
+            if not all(isinstance(item, str) for item in (objective, operation, required_result)):
+                raise TypeError("Semantic action step text fields must be strings.")
+            if len(objective) > 500 or len(required_result) > 500:
+                raise ValueError("Semantic action step text is too long.")
+            if operation not in step_operations:
+                raise ValueError("Semantic action step uses an unsupported operation.")
+            if not isinstance(dependencies, (list, tuple)) or any(
+                isinstance(dep, bool)
+                or not isinstance(dep, int)
+                or dep < 0
+                or dep >= index
+                for dep in dependencies
+            ):
+                raise ValueError("Semantic action step dependencies must reference earlier steps.")
+            normalized_steps.append({
+                "objective": objective,
+                "operation": operation,
+                "depends_on": list(dependencies),
+                "required_result": required_result,
+            })
+        semantic_context = {
+            "intent_category": intent_category,
+            "objective": value["objective"],
+            "entities": [dict(entity) for entity in entities],
+            "references": string_list("references"),
+            "constraints": string_list("constraints"),
+            "required_information": string_list("required_information"),
+            "required_tools": string_list("required_tools"),
+            "clarification_needed": value["clarification_needed"],
+            "clarification_question": value.get("clarification_question"),
+            "confidence": float(confidence),
+            "action_steps": normalized_steps,
+        }
         target_type = value.get("target_type", original.target_type)
         if target_type not in {TargetType.FILE, TargetType.DIRECTORY, TargetType.UNKNOWN}:
             raise ValueError("Semantic reasoner returned an unsupported target type.")
@@ -369,11 +529,13 @@ class CognitiveEvaluator:
         outcome = value.get("desired_outcome", original.desired_outcome)
         if outcome not in {
             DesiredOutcome.OPEN_TARGET, DesiredOutcome.OPEN_DIRECTORY,
-            DesiredOutcome.DIRECTORY_CONTENTS, DesiredOutcome.FILE_CONTENT,
+            DesiredOutcome.NAVIGATE_DIRECTORY, DesiredOutcome.DIRECTORY_CONTENTS,
+            DesiredOutcome.FILE_CONTENT,
             DesiredOutcome.EXPLAIN_TARGET, DesiredOutcome.EXPLAIN_FILE,
             DesiredOutcome.EXPLAIN_RESULT,
             DesiredOutcome.CREATE_FILE, DesiredOutcome.CREATE_DIRECTORY,
-            DesiredOutcome.WRITE_FILE,
+            DesiredOutcome.WRITE_FILE, DesiredOutcome.APPEND_FILE,
+            DesiredOutcome.SEARCH_FILES,
             DesiredOutcome.DELETE_TARGET, DesiredOutcome.RENAME_TARGET,
             DesiredOutcome.MOVE_TARGET, DesiredOutcome.COPY_TARGET,
             DesiredOutcome.GENERAL_RESPONSE, DesiredOutcome.SELF_INFORMATION,
@@ -381,10 +543,71 @@ class CognitiveEvaluator:
             DesiredOutcome.MEMORY_OPERATION,
         }:
             raise ValueError("Semantic reasoner returned an unsupported desired outcome.")
+        action = value.get("action", original.action)
+        supported_actions = {
+            "OPEN", "READ", "EXPLAIN", "CREATE", "WRITE", "APPEND",
+            "SEARCH", "LIST", "NAVIGATE", "DELETE", "RENAME", "MOVE",
+            "COPY", "ANSWER", "COMPARE", "QUESTION", "INSTRUCTION",
+            "ACTION", "PLANNING", "CONVERSATION", "MEMORY",
+            "CURRENT_INFORMATION", "COMPARISON", "EXPLANATION_STYLE",
+            "GENERAL_REASONING", "UNKNOWN",
+        }
+        filesystem_actions = {
+            DesiredOutcome.OPEN_TARGET: {"OPEN", "NAVIGATE"},
+            DesiredOutcome.OPEN_DIRECTORY: {"OPEN", "NAVIGATE", "LIST"},
+            DesiredOutcome.NAVIGATE_DIRECTORY: {"OPEN", "NAVIGATE"},
+            DesiredOutcome.DIRECTORY_CONTENTS: {"LIST"},
+            DesiredOutcome.FILE_CONTENT: {"OPEN", "READ"},
+            DesiredOutcome.EXPLAIN_TARGET: {"EXPLAIN"},
+            DesiredOutcome.EXPLAIN_FILE: {"EXPLAIN"},
+            DesiredOutcome.EXPLAIN_RESULT: {"EXPLAIN"},
+            DesiredOutcome.CREATE_FILE: {"CREATE"},
+            DesiredOutcome.CREATE_DIRECTORY: {"CREATE"},
+            DesiredOutcome.WRITE_FILE: {"WRITE"},
+            DesiredOutcome.APPEND_FILE: {"APPEND", "WRITE"},
+            DesiredOutcome.SEARCH_FILES: {"SEARCH"},
+            DesiredOutcome.DELETE_TARGET: {"DELETE"},
+            DesiredOutcome.RENAME_TARGET: {"RENAME"},
+            DesiredOutcome.MOVE_TARGET: {"MOVE"},
+            DesiredOutcome.COPY_TARGET: {"COPY"},
+        }
+        allowed_actions = (
+            filesystem_actions.get(outcome, set())
+            if domain == "FILESYSTEM" else supported_actions
+        )
+        if action not in allowed_actions:
+            raise ValueError("Semantic reasoner returned an unsupported action for its domain and outcome.")
         target = value.get("target", original.target)
         destination = value.get("destination", original.destination)
-        missing = tuple(value.get("missing_information", original.missing_information))
-        complete = bool(value.get("is_complete", original.is_complete))
+        if target is not None and not isinstance(target, str):
+            raise TypeError("Semantic target must be a string or null.")
+        if destination is not None and not isinstance(destination, str):
+            raise TypeError("Semantic destination must be a string or null.")
+        if any(item is not None and len(item) > 500 for item in (target, destination)):
+            raise ValueError("Semantic target or destination is too long.")
+        references = string_list("references")
+        context_requirements = value.get(
+            "context_requirements", original.context_requirements,
+        )
+        if not isinstance(context_requirements, (list, tuple)) or any(
+            not isinstance(item, str) for item in context_requirements
+        ):
+            raise TypeError("Semantic context_requirements must be a list of strings.")
+        if len(context_requirements) > 20 or any(
+            len(item) > 500 for item in context_requirements
+        ):
+            raise ValueError("Semantic context_requirements exceeds its size limit.")
+        missing_value = value.get("missing_information", original.missing_information)
+        if not isinstance(missing_value, (list, tuple)) or any(
+            not isinstance(item, str) for item in missing_value
+        ):
+            raise TypeError("Semantic missing_information must be a list of strings.")
+        missing = tuple(missing_value)
+        complete = value.get("is_complete", original.is_complete)
+        if not isinstance(complete, bool):
+            raise TypeError("Semantic is_complete must be a boolean.")
+        if semantic_context["clarification_needed"] or semantic_context["confidence"] < 0.55:
+            complete = False
         if domain == "FILESYSTEM" and outcome not in {
             DesiredOutcome.WORKSPACE_INFORMATION,
         } and not target:
@@ -396,19 +619,20 @@ class CognitiveEvaluator:
         } and not destination:
             missing = tuple(dict.fromkeys((*missing, "rename destination")))
             complete = False
-        return RequestUnderstanding(
-            action=str(value.get("action", original.action)),
+        understanding = RequestUnderstanding(
+            action=action,
             target=target,
             target_type=target_type,
             domain=domain,
             desired_outcome=outcome,
             destination=destination,
-            references=tuple(value.get("references", original.references)),
-            context_requirements=tuple(value.get("context_requirements", original.context_requirements)),
+            references=tuple(references),
+            context_requirements=tuple(context_requirements),
             missing_information=missing,
             is_complete=complete,
             semantic_reasoning_required=False,
         )
+        return understanding, semantic_context
 
     # ------------------------------------------------------------------
     # Primary entry point

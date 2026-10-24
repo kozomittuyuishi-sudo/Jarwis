@@ -482,7 +482,7 @@ def ask_cloud_brain(
 
     provider = "openrouter"
     model = (
-        "deepseek/deepseek-v4-flash-0731"
+        "xingchen-agi/xing4.0-29b-a4b:free"
     )
     system_prompt = build_system_prompt(include_persona)
 

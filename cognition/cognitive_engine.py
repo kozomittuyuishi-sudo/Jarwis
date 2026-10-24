@@ -18,6 +18,7 @@ Boundaries:
 
 from copy import deepcopy
 from datetime import datetime, timezone
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 
@@ -72,6 +73,87 @@ class CognitiveEngine:
             "action_events": deepcopy(context_snapshot.get("action_events", [])),
             "ingested_at": datetime.now(timezone.utc).isoformat()
         }
+
+    @staticmethod
+    def select_relevant_facts(
+        user_input: str,
+        facts: Dict[str, Any],
+        max_chars: int = 1200,
+    ) -> Dict[str, Any]:
+        """Select bounded, request-relevant scalar facts for the brain context."""
+        if not isinstance(facts, dict) or max_chars <= 0:
+            return {}
+
+        stop_words = {
+            "about", "after", "again", "also", "and", "are", "because",
+            "been", "before", "being", "but", "can", "could", "did", "does",
+            "explain", "for", "from", "have", "into", "just", "make", "more",
+            "most", "not", "our", "please", "should", "that", "the", "then",
+            "there", "these", "they", "this", "those", "through", "under",
+            "use", "using", "was", "were", "what", "when", "where", "which",
+            "who", "will", "with", "would", "your",
+        }
+        query_terms = {
+            term.removesuffix("'s")
+            for term in re.findall(r"[a-z0-9'-]+", str(user_input).lower())
+            if len(term) > 2 and term not in stop_words
+        }
+        preference_keys = {"style", "format", "tone", "language", "preference", "instruction"}
+        selected = {}
+        used_chars = 0
+
+        for key, value in facts.items():
+            if not isinstance(key, str) or not isinstance(value, (str, int, float, bool)):
+                continue
+            if key.startswith("anvil_"):
+                continue
+            text = str(value).strip()
+            if not text:
+                continue
+
+            key_terms = set(re.findall(r"[a-z0-9'-]+", key.lower()))
+            value_terms = set(re.findall(r"[a-z0-9'-]+", text.lower()))
+            is_preference = bool(key_terms & preference_keys)
+            if not is_preference and not (query_terms & (key_terms | value_terms)):
+                continue
+
+            fact_size = len(key) + len(text) + 4
+            if used_chars + fact_size > max_chars:
+                continue
+            selected[key] = value
+            used_chars += fact_size
+
+        session_records = facts.get("session_facts", [])
+        if isinstance(session_records, list):
+            for record in session_records:
+                if not isinstance(record, dict) or record.get("scope") != "session":
+                    continue
+                subject = record.get("subject")
+                attribute = record.get("attribute")
+                value = record.get("value")
+                aliases = record.get("aliases", [])
+                if not all(isinstance(item, str) and item.strip() for item in (
+                    subject, attribute, value,
+                )):
+                    continue
+                if not isinstance(aliases, list):
+                    aliases = []
+                entity_terms = set(re.findall(
+                    r"[a-z0-9'-]+",
+                    " ".join([subject, *(
+                        alias for alias in aliases if isinstance(alias, str)
+                    )]).lower(),
+                )) - {"project"}
+                if not (query_terms & entity_terms):
+                    continue
+                key = f"{subject} {attribute}"
+                fact_size = len(key) + len(value.strip()) + 4
+                if used_chars + fact_size > max_chars:
+                    continue
+                selected[key] = value.strip()
+                used_chars += fact_size
+
+        return selected
 
     # ------------------------------------------------------------------
     # 2. Deterministic Intent & Mode Classification
@@ -209,7 +291,9 @@ class CognitiveEngine:
             "active_objective": cog_state.get("objective"),
             "active_task": cog_state.get("task"),
             "active_topic": cog_state.get("topic"),
-            "relevant_facts": cog_state.get("facts"),
+            "relevant_facts": self.select_relevant_facts(
+                user_input, cog_state.get("facts", {}),
+            ),
             "recent_actions": [
                 {
                     key: event.get(key)
@@ -237,7 +321,12 @@ class CognitiveEngine:
     # 6. Single-Turn Orchestrator (pipeline entry point)
     # ------------------------------------------------------------------
 
-    def process_turn(self, user_input: str, memory_snapshot: Dict[str, Any]) -> Dict[str, Any]:
+    def process_turn(
+        self,
+        user_input: str,
+        memory_snapshot: Dict[str, Any],
+        intent_analysis: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         """
         Execute the full Cognitive Engine pipeline for a single user turn.
 
@@ -247,7 +336,8 @@ class CognitiveEngine:
 
         Stages:
             1. ``ingest_context``      — normalize Working Memory snapshot
-            2. ``classify_intent``     — determine cognitive mode
+            2. ``classify_intent``     — determine cognitive mode unless the
+               caller supplies the already validated intent analysis
             3. ``determine_brain_demand`` — frame model requirements
             4. (implicit) scratchpad evaluated inside ``assemble_payload``
             5. ``assemble_payload``    — build the final dispatch payload
@@ -264,8 +354,19 @@ class CognitiveEngine:
         # Stage 1 — normalise context
         cog_state = self.ingest_context(memory_snapshot)
 
-        # Stage 2 — classify intent / cognitive mode
-        intent_analysis = self.classify_intent(user_input, cog_state)
+        # The CLI can supply its validated QUIPS/ANVIL interpretation so the
+        # same turn is not independently classified a second time.
+        if intent_analysis is None:
+            intent_analysis = self.classify_intent(user_input, cog_state)
+        else:
+            intent_analysis = deepcopy(intent_analysis)
+            if intent_analysis.get("mode") not in {
+                CognitiveMode.QUERY,
+                CognitiveMode.ACTION,
+                CognitiveMode.PLANNING,
+                CognitiveMode.CLARIFICATION,
+            }:
+                raise ValueError("intent_analysis has an unsupported cognitive mode.")
 
         # Stage 3 — determine brain requirements
         brain_demand = self.determine_brain_demand(intent_analysis, cog_state)

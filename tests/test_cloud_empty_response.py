@@ -90,7 +90,7 @@ def test_empty_cloud_response_gets_one_bounded_same_budget_retry(
     assert result == "Recovered answer"
     assert len(calls) == 2
     assert [call["max_tokens"] for call in calls] == [64, 64]
-    assert calls[0]["model"] == "deepseek/deepseek-v4-flash-0731"
+    assert calls[0]["model"] == "xingchen-agi/xing4.0-29b-a4b:free"
     assert [message["role"] for message in calls[0]["messages"]] == [
         "system", "user"
     ]

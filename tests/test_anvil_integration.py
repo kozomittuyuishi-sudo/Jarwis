@@ -203,3 +203,54 @@ def test_failed_verification_cannot_be_reported_as_success():
 
     assert "can't report success" in response
     assert "Exact path:" not in response
+
+
+def test_cli_anvil_rejects_incomplete_file_action_before_cognitive_dispatch(
+    tmp_path, monkeypatch, capsys,
+):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    report = workspace / "report.txt"
+    report.write_text("keep this file", encoding="utf-8")
+    directory_control = Ag.DirectoryControl()
+    directory_control.set_directory(str(workspace))
+    inputs = iter(["Move report.txt."])
+    cognitive_calls = []
+    provider_calls = []
+
+    def read_input(_prompt=""):
+        try:
+            return next(inputs)
+        except StopIteration:
+            raise EOFError
+
+    def unexpected_provider(*_args, **_kwargs):
+        provider_calls.append(True)
+        raise AssertionError("ANVIL rejected the request before provider dispatch.")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(Ag, "DirectoryControl", lambda: directory_control)
+    monkeypatch.setattr(Ag, "startup", lambda: None)
+    monkeypatch.setattr(Ag, "load_memory", lambda: {"general": {}})
+    monkeypatch.setattr(
+        Ag, "load_tasks", lambda: {"active": [], "completed": []},
+    )
+    monkeypatch.setattr(Ag, "load_brain_mode", lambda: "local")
+    monkeypatch.setattr(Ag, "load_project_context", lambda: {})
+    monkeypatch.setattr(builtins, "input", read_input)
+    monkeypatch.setattr(
+        Ag.CognitiveEngine,
+        "process_turn",
+        lambda *_args, **_kwargs: cognitive_calls.append(True),
+    )
+    monkeypatch.setattr(Ag, "ask_local", unexpected_provider)
+    monkeypatch.setattr(Ag, "ask_brain", unexpected_provider)
+    monkeypatch.setattr(Ag, "ask_cloud_direct", unexpected_provider)
+
+    Ag.main()
+
+    output = capsys.readouterr().out
+    assert "Required information is missing: operation destination." in output
+    assert cognitive_calls == []
+    assert provider_calls == []
+    assert report.read_text(encoding="utf-8") == "keep this file"

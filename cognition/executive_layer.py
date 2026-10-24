@@ -215,6 +215,9 @@ class ExecutiveLayer:
                 "OPERATIONAL", "BRAINS", "GENERAL_REASONING",
                 "CONVERSATION_CONTEXT", "MEMORY", "TASK", "PROJECT",
                 "WORKSPACE_QUERY", "WORKSPACE_SET",
+                "COMPARISON", "CURRENT_INFORMATION", "EXPLANATION_STYLE",
+                "CONVERSATION_MEMORY_QUERY", "QUESTION", "INSTRUCTION",
+                "ACTION", "PLANNING", "CONVERSATION", "UNKNOWN",
             }
             if intent not in supported and operation not in supported:
                 findings.append(f"Unsupported operation: {operation}.")

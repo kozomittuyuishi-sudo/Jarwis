@@ -1,6 +1,8 @@
+import subprocess
 from unittest.mock import patch
 
 import Jarwis as Ag
+import pytest
 from conversation.cognitive.evaluator import CognitiveEvaluator
 from conversation.core.thought import Thought
 from directory_control import DirectoryControl
@@ -27,6 +29,24 @@ def _process(text, control, memory):
         request_unit=unit,
         working_memory=memory,
     )
+
+
+def _semantic_proposal(**overrides):
+    proposal = {
+        "intent_category": "QUESTION",
+        "objective": "answer the user's question",
+        "entities": [],
+        "references": [],
+        "constraints": [],
+        "required_information": [],
+        "required_tools": [],
+        "clarification_needed": False,
+        "clarification_question": None,
+        "confidence": 0.9,
+        "action_steps": [],
+    }
+    proposal.update(overrides)
+    return proposal
 
 
 def test_filesystem_requests_have_distinct_desired_outcomes():
@@ -345,14 +365,14 @@ def test_semantic_reasoner_is_fallback_only_and_returns_validated_structure():
 
     def interpret(raw_input, _context):
         calls.append(raw_input)
-        return {
+        return _semantic_proposal(**{
             "action": "EXPLAIN",
             "target": "unclassified thing",
             "target_type": "UNKNOWN",
             "domain": "GENERAL",
             "desired_outcome": DesiredOutcome.GENERAL_RESPONSE,
             "is_complete": True,
-        }
+        })
 
     evaluator = CognitiveEvaluator(semantic_reasoner=interpret)
     deterministic = _unit("read Brain.py")
@@ -370,6 +390,7 @@ def test_semantic_reasoner_is_fallback_only_and_returns_validated_structure():
 def test_semantic_reasoner_cannot_return_execution_instructions():
     evaluator = CognitiveEvaluator(
         semantic_reasoner=lambda _text, _context: {
+            **_semantic_proposal(),
             "action": "CREATE",
             "target": "unsafe.txt",
             "target_type": "FILE",
@@ -387,10 +408,58 @@ def test_semantic_reasoner_cannot_return_execution_instructions():
     else:
         raise AssertionError("Execution fields must not be accepted from semantic interpretation.")
 
+    evaluator = CognitiveEvaluator(
+        semantic_reasoner=lambda _text, _context: {
+            **_semantic_proposal(),
+            "action": "RUN_SHELL",
+            "target": "test.txt",
+            "target_type": "FILE",
+            "domain": "FILESYSTEM",
+            "desired_outcome": DesiredOutcome.FILE_CONTENT,
+        }
+    )
+    try:
+        evaluator.evaluate_request(Thought(unclear.text), unclear)
+    except ValueError as exc:
+        assert "unsupported action" in str(exc)
+    else:
+        raise AssertionError("Unsupported filesystem actions must be rejected.")
+
+
+@pytest.mark.parametrize(
+    ("action", "outcome", "target_type"),
+    [
+        ("NAVIGATE", DesiredOutcome.NAVIGATE_DIRECTORY, TargetType.DIRECTORY),
+        ("APPEND", DesiredOutcome.APPEND_FILE, TargetType.FILE),
+        ("SEARCH", DesiredOutcome.SEARCH_FILES, TargetType.DIRECTORY),
+    ],
+)
+def test_semantic_validator_accepts_supported_filesystem_outcomes(
+    action, outcome, target_type,
+):
+    original = _unit("Florbulate the unclassified thing.").understanding
+    proposal = _semantic_proposal(
+        action=action,
+        target="test-target",
+        target_type=target_type,
+        domain="FILESYSTEM",
+        desired_outcome=outcome,
+        is_complete=True,
+    )
+
+    validated, _semantic = CognitiveEvaluator._validate_semantic_interpretation(
+        original,
+        proposal,
+    )
+
+    assert validated.desired_outcome == outcome
+    assert validated.action == action
+
 
 def test_semantic_reference_without_matching_memory_is_incomplete():
     evaluator = CognitiveEvaluator(
         semantic_reasoner=lambda _text, _context: {
+            **_semantic_proposal(),
             "action": "OPEN",
             "target": "the thing I created earlier",
             "target_type": TargetType.UNKNOWN,
@@ -418,14 +487,14 @@ def test_semantic_fallback_interprets_before_existing_filesystem_execution(tmp_p
 
     def interpret(raw_input, _context):
         calls.append(raw_input)
-        return {
+        return _semantic_proposal(**{
             "action": "READ",
             "target": "test.txt",
             "target_type": "FILE",
             "domain": "FILESYSTEM",
             "desired_outcome": DesiredOutcome.FILE_CONTENT,
             "is_complete": True,
-        }
+        })
 
     text = "take me to the thing"
     analysis = analyze_request(text, Ag.detect_intent)
@@ -451,17 +520,281 @@ def test_semantic_fallback_interprets_before_existing_filesystem_execution(tmp_p
 
 def test_configured_semantic_fallback_parses_structured_output():
     response = (
-        '{"action":"READ","target":"test.txt","target_type":"FILE",'
-        '"domain":"FILESYSTEM","desired_outcome":"FILE_CONTENT",'
-        '"references":[],"context_requirements":[],"missing_information":[],'
-        '"is_complete":true}'
+        '{"intent_category":"QUESTION","objective":"read a file",'
+        '"entities":[],"references":[],"constraints":[],"required_information":[],'
+        '"required_tools":[],"clarification_needed":false,"confidence":0.9,'
+        '"action_steps":[],"action":"READ","target":"test.txt",'
+        '"target_type":"FILE","domain":"FILESYSTEM",'
+        '"desired_outcome":"FILE_CONTENT","context_requirements":[],'
+        '"missing_information":[],"is_complete":true}'
     )
-    with patch.object(Ag, "ask_brain", return_value=response) as brain:
-        parsed = Ag._semantic_interpretation_fallback("take me to the thing", {})
+    with patch.object(Ag, "ask_local", return_value=response) as local:
+        parsed = Ag._semantic_interpretation_fallback(
+            "take me to the thing",
+            {
+                "temporary_facts": {"session_instruction": "TEST_SESSION_ONLY"},
+                "cached_memories": [{"content": "PERSISTENT_MEMORY_MUST_NOT_BE_USED"}],
+            },
+        )
 
     assert parsed["action"] == "READ"
     assert parsed["target"] == "test.txt"
-    assert "Do not execute anything" in brain.call_args.args[0]
+    assert "do not execute anything" in local.call_args.args[0].lower()
+    assert "Current-session facts are not Long-Term Memory" in local.call_args.args[0]
+    assert "TEST_SESSION_ONLY" in local.call_args.args[0]
+    assert "PERSISTENT_MEMORY_MUST_NOT_BE_USED" not in local.call_args.args[0]
+
+
+def test_configured_semantic_fallback_rejects_non_json_output():
+    with patch.object(Ag, "ask_local", return_value="I think the request means ..."):
+        with pytest.raises(ValueError, match="did not return a JSON interpretation"):
+            Ag._semantic_interpretation_fallback("Florbulate it.", {})
+
+
+def test_semantic_reasoning_receives_session_and_conversation_context():
+    unit = _unit("Compare these two approaches.")
+    memory = WorkingMemory()
+    memory.add_fact("response_style", "TEST_STYLE")
+    received = {}
+
+    def interpret(_text, context):
+        received.update(context)
+        return _semantic_proposal(
+            intent_category="COMPARISON",
+            objective="compare the two approaches from the prior turn",
+            references=["these two approaches"],
+            action_steps=[{
+                "objective": "compare both approaches",
+                "operation": "COMPARISON",
+                "depends_on": [],
+                "required_result": "tradeoffs",
+            }],
+        )
+
+    thought = CognitiveEvaluator(semantic_reasoner=interpret).evaluate_request(
+        Thought(unit.text),
+        unit,
+        memory,
+        conversation_context={
+            "recent_turns": [{"role": "user", "content": "Approach A and approach B."}],
+        },
+    )
+
+    assert thought.semantic_interpretation["intent_category"] == "COMPARISON"
+    assert received["temporary_facts"]["response_style"] == "TEST_STYLE"
+    assert received["recent_turns"][0]["content"] == "Approach A and approach B."
+
+
+def test_semantic_low_confidence_unknown_and_malformed_results_clarify_or_reject():
+    unit = _unit("Florbulate the unclassified thing.")
+    low_confidence = CognitiveEvaluator(
+        semantic_reasoner=lambda _text, _context: _semantic_proposal(
+            confidence=0.3,
+            clarification_question="What should I compare?",
+        )
+    ).evaluate_request(Thought(unit.text), unit)
+    assert low_confidence.ask_for_clarification
+    assert low_confidence.clarification_question == "What should I compare?"
+
+    unknown = CognitiveEvaluator(
+        semantic_reasoner=lambda _text, _context: _semantic_proposal(
+            intent_category="UNKNOWN",
+        )
+    ).evaluate_request(Thought(unit.text), unit)
+    assert unknown.ask_for_clarification
+
+    malformed = CognitiveEvaluator(
+        semantic_reasoner=lambda _text, _context: _semantic_proposal(
+            action_steps=[{
+                "objective": "step one",
+                "operation": "QUESTION",
+                "depends_on": [1],
+                "required_result": "result",
+            }],
+        )
+    )
+    try:
+        malformed.evaluate_request(Thought(unit.text), unit)
+    except ValueError as exc:
+        assert "dependencies" in str(exc)
+    else:
+        raise AssertionError("Forward semantic dependencies must be rejected.")
+
+    comparison = _unit("Compare these two approaches.")
+    unresolved = CognitiveEvaluator(
+        semantic_reasoner=lambda _text, _context: _semantic_proposal(
+            intent_category="COMPARISON",
+            references=["these two approaches"],
+        )
+    ).evaluate_request(Thought(comparison.text), comparison)
+    assert unresolved.ask_for_clarification
+    assert unresolved.clarification_question == "Which two approaches should I compare?"
+
+
+def test_explanation_style_without_prior_context_asks_for_the_referent():
+    unit = _unit("Explain this in simpler words.")
+    with patch.object(
+        Ag, "_pipeline_response",
+        side_effect=AssertionError("an unresolved reference must not reach generation"),
+    ):
+        response = Ag.process_input(
+            unit.text,
+            {},
+            {"active": [], "completed": []},
+            unit.legacy_intent or "unknown",
+            quips_result=analyze_request(unit.text, Ag.detect_intent),
+            request_unit=unit,
+            working_memory=WorkingMemory(),
+        )
+
+    assert "What should I explain in simpler words?" in response
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        FileNotFoundError("ollama unavailable"),
+        subprocess.TimeoutExpired("ollama", timeout=60),
+    ],
+)
+def test_semantic_reasoner_failure_does_not_fall_through_to_cloud(monkeypatch, failure):
+    unit = _unit("Florbulate the unclassified thing.")
+    cloud_calls = []
+    monkeypatch.setattr(Ag, "ask_brain", lambda *args, **kwargs: cloud_calls.append(args))
+    def unavailable(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr(Ag, "ask_local", unavailable)
+
+    response = Ag.process_input(
+        unit.text,
+        {},
+        {"active": [], "completed": []},
+        "unknown",
+        quips_result=analyze_request(unit.text, Ag.detect_intent),
+        request_unit=unit,
+        working_memory=WorkingMemory(),
+        semantic_reasoner=Ag._semantic_interpretation_fallback,
+    )
+
+    assert "couldn't confidently interpret" in response
+    assert cloud_calls == []
+
+
+def test_cli_passes_ambiguous_request_through_local_interpretation_and_anvil(
+    tmp_path, monkeypatch, capsys,
+):
+    import json
+
+    memory = WorkingMemory()
+    local_prompts = []
+    generation_prompts = []
+    proposal = _semantic_proposal(
+        intent_category="COMPARISON",
+        objective="compare the two approaches in context",
+        references=["these two approaches"],
+        action_steps=[
+            {
+                "objective": "identify the two approaches",
+                "operation": "QUESTION",
+                "depends_on": [],
+                "required_result": "the two named approaches",
+            },
+            {
+                "objective": "compare their tradeoffs",
+                "operation": "COMPARISON",
+                "depends_on": [0],
+                "required_result": "a balanced comparison",
+            },
+        ],
+    )
+    inputs = iter([
+        "Option Alpha is a short approach. Option Beta is a detailed approach.",
+        "Compare these two approaches.",
+    ])
+
+    def read_input(_prompt=""):
+        try:
+            return next(inputs)
+        except StopIteration:
+            raise EOFError
+
+    def local_provider(prompt, include_persona=True):
+        if prompt.startswith("Interpret this user request."):
+            local_prompts.append(prompt)
+            return json.dumps(proposal)
+        generation_prompts.append(prompt)
+        return "Mocked comparison answer."
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(Ag, "input", read_input, raising=False)
+    monkeypatch.setattr(Ag, "load_memory", lambda: {})
+    monkeypatch.setattr(Ag, "load_tasks", lambda: {"active": [], "completed": []})
+    monkeypatch.setattr(Ag, "load_project_context", lambda: {})
+    monkeypatch.setattr(Ag, "load_brain_mode", lambda: "cloud")
+    monkeypatch.setattr(Ag, "startup", lambda: None)
+    monkeypatch.setattr(Ag, "WorkingMemory", lambda: memory)
+    monkeypatch.setattr(Ag, "ask_local", local_provider)
+    monkeypatch.setattr(Ag, "ask_brain", lambda *_args, **_kwargs: "Unexpected cloud answer.")
+    monkeypatch.setattr(Ag, "log_event", lambda *_args, **_kwargs: None)
+
+    Ag.main()
+
+    assert len(local_prompts) == 1
+    assert len(generation_prompts) == 2
+    assert "Recent conversation turns" in local_prompts[0]
+    assert "Option Alpha" in local_prompts[0]
+    assert "Compare these two approaches." in generation_prompts[-1]
+    assert "Mocked comparison answer." in capsys.readouterr().out
+    plan = memory.get_fact("anvil_last_plan")
+    assert plan["valid"] is True
+    assert plan["steps"][0]["operation"] == "COMPARISON"
+    assert (
+        plan["steps"][0]["arguments"]["semantic_interpretation"]["objective"]
+        == "compare the two approaches in context"
+    )
+    assert plan["steps"][0]["arguments"]["semantic_action_steps"][1]["depends_on"] == [0]
+
+
+def test_cli_contextual_style_followup_keeps_original_request_and_prior_turns(
+    tmp_path, monkeypatch,
+):
+    memory = WorkingMemory()
+    generation_prompts = []
+    inputs = iter([
+        "Option Alpha is short. Option Beta is detailed.",
+        "Explain this in simpler words.",
+    ])
+
+    def read_input(_prompt=""):
+        try:
+            return next(inputs)
+        except StopIteration:
+            raise EOFError
+
+    def generation(prompt, include_persona=True):
+        generation_prompts.append(prompt)
+        return "Mocked answer."
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(Ag, "input", read_input, raising=False)
+    monkeypatch.setattr(Ag, "load_memory", lambda: {})
+    monkeypatch.setattr(Ag, "load_tasks", lambda: {"active": [], "completed": []})
+    monkeypatch.setattr(Ag, "load_project_context", lambda: {})
+    monkeypatch.setattr(Ag, "load_brain_mode", lambda: "cloud")
+    monkeypatch.setattr(Ag, "startup", lambda: None)
+    monkeypatch.setattr(Ag, "WorkingMemory", lambda: memory)
+    monkeypatch.setattr(Ag, "ask_local", generation)
+    monkeypatch.setattr(Ag, "ask_brain", lambda *_args, **_kwargs: "Unexpected cloud answer.")
+    monkeypatch.setattr(Ag, "log_event", lambda *_args, **_kwargs: None)
+
+    Ag.main()
+
+    assert len(generation_prompts) == 2
+    followup = generation_prompts[1]
+    assert "Current user request:\nExplain this in simpler words." in followup
+    assert "Option Alpha is short." in followup
+    assert "Explain Option Alpha is short" not in followup
 
 
 def test_domains_remain_isolated_from_active_workspace():

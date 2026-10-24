@@ -210,6 +210,21 @@ _DIRECTORY_CONTENTS_RE = re.compile(
     r"(?:show|list)\s+(?:me\s+)?(?:the\s+)?contents\s+of)\s+.+$",
     re.IGNORECASE,
 )
+_EXPLICIT_LIST_CONTENTS_RE = re.compile(
+    r"""^\s*(?:please\s+)?(?:list|show)\s+"""
+    r"""(?P<target>"[^"]+"|'[^']+'|.+?)\s+"""
+    r"""(?:contents|files|folders)\s*[?.!]*\s*$""",
+    re.IGNORECASE,
+)
+_INCOMPLETE_LIST_RE = re.compile(
+    r"^\s*(?:please\s+)?list(?:\s+(?:the\s+)?(?:contents|files|folders|directory))?\s*[?.!]*\s*$",
+    re.IGNORECASE,
+)
+_PREPROCESSOR_FIDELITY_STATUS_RE = re.compile(
+    r"\b(?:all|every)\b.*\bpreprocessor(?:\s+brain)?\s+fidelit(?:y|ies)\b"
+    r".*\b(?:working|functional)\b",
+    re.IGNORECASE,
+)
 _EXPLAIN_FILE_RE = re.compile(
     r"^\s*(?:tell\s+me\s+about|explain|describe)\s+.+\.[A-Za-z0-9]{1,8}\s*$",
     re.IGNORECASE,
@@ -249,6 +264,30 @@ _EXACT_RESULT_RE = re.compile(
     r"(?:path|location)\b.*\b(?:content|contents)\b",
     re.IGNORECASE,
 )
+_MEMORY_CONTEXT_QUERY_RE = re.compile(
+    r"^\s*(?:"
+    r"what\s+did\s+i\s+(?:just\s+)?ask(?:\s+you)?\s+to\s+(?:remember|recall)\b|"
+    r"what\b(?=[^\n]*\b(?:ask|tell|remember|talk(?:ing)?|discuss|mention|happen(?:ed)?)\b)"
+    r"(?=[^\n]*\b(?:this|current|last|our)\s+session\b)[^\n]*"
+    r")",
+    re.IGNORECASE,
+)
+_EXPLANATION_STYLE_RE = re.compile(
+    r"^\s*(?:explain|rewrite|rephrase|put|say)\s+"
+    r"(?:this|that|it)\s+(?:again|more\s+simply|in\s+"
+    r"(?:simpler|simple|plain|easier)\s+(?:words|terms))\b",
+    re.IGNORECASE,
+)
+_COMPARISON_RE = re.compile(
+    r"^\s*(?:compare|contrast)\b",
+    re.IGNORECASE,
+)
+_CURRENT_INFORMATION_RE = re.compile(
+    r"^\s*(?:find|search\s+for|look\s+up|research)\s+"
+    r"(?:(?:the|some)\s+)?(?:newest|latest|current|recent|up[- ]to[- ]date)\s+"
+    r"(?:information|news|details|developments?)\s+(?:about|on|for)\b",
+    re.IGNORECASE,
+)
 _CONVERSATION_RE = re.compile(
     r"^\s*(?:what\s+did\s+i\s+(?:just\s+)?ask(?:\s+you)?\b|"
     r"what\s+was\s+(?:my|the)\s+previous\s+request\b|"
@@ -257,7 +296,10 @@ _CONVERSATION_RE = re.compile(
     r"explain\s+what\s+you\s+(?:just\s+)?told\s+me\b|"
     r"tell\s+me\s+more\b|more\s+about\b|what\s+about\b|"
     r"go\s+on\b|continue\b|elaborate\b|"
-    r"(?:simplify|expand\s+on)\s+(?:it|this|that)\b)",
+    r"(?:simplify|expand\s+on)\s+(?:it|this|that)\b|"
+    r"explain\s+(?:it|this|that)\s+again\b|"
+    r"(?:make|put|rewrite|rephrase)\s+(?:the\s+)?(?:second|last|previous)\s+"
+    r"(?:option|one|answer)\s+(?:simpler|clearer|shorter)\b)",
     re.IGNORECASE,
 )
 
@@ -284,12 +326,14 @@ _WORKFLOW = re.compile(
 _WORKSPACE_SET_RE = re.compile(
     r"\bset\s+(?:the\s+)?workspace\s+to\b|\bswitch\s+workspace(?:s)?\s+to\b|"
     r"\bswitch\s+to\b|\bchange\s+(?:the\s+)?(?:directory|workspace)\s+to\b|"
+    r"^\s*set\s+.+?\s+as\s+(?:the\s+)?current\s+workspace\b|"
     r"^\s*cd\s|\bwork\s+in\b|\bmake\b.*\bmy\s+workspace\b",
     re.IGNORECASE,
 )
 _WORKSPACE_QUERY_RE = re.compile(
     r"\b(?:current|active|my)\s+workspace\b|\bwhere am i\b|\bwhat workspace\b|"
-    r"\bwhat\s+folder\s+am\s+i\s+in\b|\bworking in\b|\bwhere are you\b",
+    r"\bwhat\s+folder\s+am\s+i\s+in\b|\bwhat\s+(?:directory|folder)\s+are\s+we\s+in\b|"
+    r"\bworking in\b|\bwhere are you\b",
     re.IGNORECASE,
 )
 
@@ -482,7 +526,9 @@ def _classify_unit(
     intent_classifier: Optional[Callable[[str], str]],
     original_segment: Optional[str] = None,
 ) -> RequestUnit:
-    normalized = text.lower().strip().rstrip(_TRAILING_SENTENCE_PUNCT)
+    normalized = re.sub(
+        r"\s+", " ", text.lower().strip().rstrip(_TRAILING_SENTENCE_PUNCT),
+    )
     category, intent, routing_decision = _classify_broad_category(normalized)
     legacy_intent = intent_classifier(text) if intent_classifier is not None else None
     # Case-preserving (filenames are case-sensitive, e.g. "Brain.py"),
@@ -548,6 +594,8 @@ def _classify_broad_category(text: str) -> tuple[str, str, str]:
         or _APPEND_FILE_RE.search(text)
         or _SEARCH_FILES_RE.search(text)
         or _DIRECTORY_CONTENTS_RE.search(text)
+        or _EXPLICIT_LIST_CONTENTS_RE.search(text)
+        or _INCOMPLETE_LIST_RE.search(text)
         or _EXPLAIN_FILE_RE.search(text)
         or _CONTEXTUAL_FILE_ACTION_RE.search(text)
     )
@@ -568,6 +616,33 @@ def _classify_broad_category(text: str) -> tuple[str, str, str]:
             self_info_intent,
             RoutingDecision.DETERMINISTIC_SELF_INFO,
         )
+    if _PREPROCESSOR_FIDELITY_STATUS_RE.search(text):
+        return (
+            RequestCategory.SELF_INFO,
+            "CAPABILITIES",
+            RoutingDecision.DETERMINISTIC_SELF_INFO,
+        )
+
+    if _MEMORY_CONTEXT_QUERY_RE.search(text):
+        return (
+            RequestCategory.CONVERSATION,
+            "CONVERSATION_MEMORY_QUERY",
+            RoutingDecision.LLM_FALLBACK,
+        )
+    if _EXPLANATION_STYLE_RE.search(text):
+        return (
+            RequestCategory.CONVERSATION,
+            "EXPLANATION_STYLE",
+            RoutingDecision.LLM_FALLBACK,
+        )
+    if _COMPARISON_RE.search(text):
+        return RequestCategory.GENERAL, "COMPARISON", RoutingDecision.LLM_FALLBACK
+    if _CURRENT_INFORMATION_RE.search(text):
+        return (
+            RequestCategory.GENERAL,
+            "CURRENT_INFORMATION",
+            RoutingDecision.LLM_FALLBACK,
+        )
 
     if _CONVERSATION_RE.search(text):
         return (
@@ -577,7 +652,9 @@ def _classify_broad_category(text: str) -> tuple[str, str, str]:
         )
     if _EXACT_RESULT_RE.search(text) or _RESULT_EXPLANATION_RE.search(text):
         return RequestCategory.EXPLANATION, "EXPLAIN_RESULT", RoutingDecision.LLM_FALLBACK
-    if _WORKSPACE_LIST_RE.search(text):
+    if _WORKSPACE_LIST_RE.search(text) or _INCOMPLETE_LIST_RE.search(text):
+        return RequestCategory.FILE_OPERATION, "LIST_DIRECTORY", RoutingDecision.LEGACY_INTENT_ROUTER
+    if _EXPLICIT_LIST_CONTENTS_RE.search(text):
         return RequestCategory.FILE_OPERATION, "LIST_DIRECTORY", RoutingDecision.LEGACY_INTENT_ROUTER
     if _NAVIGATE_TARGET_RE.search(text):
         return RequestCategory.FILE_OPERATION, "NAVIGATE_DIRECTORY", RoutingDecision.LEGACY_INTENT_ROUTER
@@ -588,6 +665,8 @@ def _classify_broad_category(text: str) -> tuple[str, str, str]:
         or _APPEND_FILE_RE.search(text)
         or _SEARCH_FILES_RE.search(text)
         or _DIRECTORY_CONTENTS_RE.search(text)
+        or _EXPLICIT_LIST_CONTENTS_RE.search(text)
+        or _INCOMPLETE_LIST_RE.search(text)
         or _EXPLAIN_FILE_RE.search(text)
         or _CONTEXTUAL_FILE_ACTION_RE.search(text)
     ):
@@ -597,7 +676,12 @@ def _classify_broad_category(text: str) -> tuple[str, str, str]:
             return RequestCategory.FILE_OPERATION, "SEARCH_FILES", RoutingDecision.LEGACY_INTENT_ROUTER
         if re.search(r"\b(?:create|make)\b", text):
             return RequestCategory.FILE_OPERATION, "CREATE_FILE", RoutingDecision.LEGACY_INTENT_ROUTER
-        if _DIRECTORY_CONTENTS_RE.search(text) or re.search(r"\b(?:list|show)\b.*\b(?:folder|directory|contents)\b", text):
+        if (
+            _DIRECTORY_CONTENTS_RE.search(text)
+            or _EXPLICIT_LIST_CONTENTS_RE.search(text)
+            or _INCOMPLETE_LIST_RE.search(text)
+            or re.search(r"\b(?:list|show)\b.*\b(?:folder|directory|contents)\b", text)
+        ):
             return RequestCategory.FILE_OPERATION, "LIST_DIRECTORY", RoutingDecision.LEGACY_INTENT_ROUTER
         if _EXPLAIN_FILE_RE.search(text):
             return RequestCategory.FILE_OPERATION, "EXPLAIN_FILE", RoutingDecision.LEGACY_INTENT_ROUTER
@@ -746,6 +830,11 @@ def _strip_operation_prefix(text: str) -> str:
 
 def _extract_target_text(text: str) -> str:
     clean = text.strip().strip('"\'')
+    explicit_list = _EXPLICIT_LIST_CONTENTS_RE.match(text)
+    if explicit_list:
+        return explicit_list.group("target").strip().strip('"\'')
+    if _INCOMPLETE_LIST_RE.match(text):
+        return ""
     write_match = re.match(
         r"""^\s*(?:write|append|add)\s+(?:"([^"]*)"|'([^']*)')\s+(?:into|to|in)\s+(.+?)\s*$""",
         text,

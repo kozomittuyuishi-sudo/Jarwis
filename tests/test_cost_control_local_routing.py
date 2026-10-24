@@ -272,7 +272,7 @@ def test_http_402_stops_after_one_openrouter_attempt(monkeypatch, caplog):
         result = brain.ask_cloud_brain("A short test request.")
 
     assert len(calls) == 1
-    assert calls[0]["model"] == "deepseek/deepseek-v4-flash-0731"
+    assert calls[0]["model"] == "xingchen-agi/xing4.0-29b-a4b:free"
     assert 0 < calls[0]["max_tokens"] <= 2048
     assert "HTTP 402" in result
     assert "No retry or provider switch" in result

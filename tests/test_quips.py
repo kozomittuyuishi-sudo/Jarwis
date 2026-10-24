@@ -157,3 +157,38 @@ def test_file_choice_is_flagged_as_ambiguous_instead_of_becoming_a_target():
     result = analyze_request("create alpha.txt or beta.txt", _legacy_intent)
 
     assert result.requests[0].understanding.semantic_reasoning_required
+
+
+def test_equivalent_request_phrases_share_understanding_categories():
+    cases = (
+        (("What can you do?", "  tell me what you're capable of!  "), "CAPABILITIES"),
+        (
+            ("What did I just ask you to remember?", "what did i ask you to remember"),
+            "CONVERSATION_MEMORY_QUERY",
+        ),
+        (
+            (
+                "What did I ask you this session?",
+                "What were we talking about this session?",
+                "What happened this session?",
+            ),
+            "CONVERSATION_MEMORY_QUERY",
+        ),
+        (
+            ("Explain this in simpler words.", "  EXPLAIN   THIS IN SIMPLER WORDS "),
+            "EXPLANATION_STYLE",
+        ),
+        (
+            ("Compare these two approaches.", "contrast these two approaches!"),
+            "COMPARISON",
+        ),
+        (
+            ("Find the newest information about Ollama.", "find latest information about Ollama"),
+            "CURRENT_INFORMATION",
+        ),
+    )
+
+    for variants, expected_intent in cases:
+        units = [analyze_request(text, _legacy_intent).requests[0] for text in variants]
+        assert all(unit.intent == expected_intent for unit in units)
+        assert len({unit.category for unit in units}) == 1

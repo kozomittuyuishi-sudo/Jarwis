@@ -404,6 +404,149 @@ class WorkingMemory:
     def get_all_facts(self) -> Dict[str, Any]:
         return deepcopy(self._state["temporary_facts"])
 
+    @staticmethod
+    def _normalize_session_fact_text(value: str) -> str:
+        return re.sub(r"\s+", " ", str(value).strip().casefold())
+
+    def remember_session_facts(self, facts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Atomically store structured facts scoped to this Working Memory session."""
+        self.clear_expired()
+        if not isinstance(facts, list) or not facts:
+            raise ValueError("At least one session fact is required.")
+        existing_records = self._state["temporary_facts"].get("session_facts", [])
+        if not isinstance(existing_records, list) or any(
+            not isinstance(item, dict)
+            or not item.get("subject")
+            or not item.get("attribute")
+            or not item.get("value")
+            for item in existing_records
+        ):
+            raise ValueError("Existing Working Memory session facts are malformed.")
+        normalized = []
+        for fact in facts:
+            if not isinstance(fact, dict):
+                raise TypeError("Session facts must be mappings.")
+            subject = str(fact.get("subject", "")).strip()
+            attribute = str(fact.get("attribute", "")).strip()
+            value = str(fact.get("value", "")).strip()
+            aliases = fact.get("aliases", [])
+            if not subject or not attribute or not value:
+                raise ValueError("Session facts require a subject, attribute, and value.")
+            if not isinstance(aliases, (list, tuple)) or any(
+                not isinstance(alias, str) for alias in aliases
+            ):
+                raise TypeError("Session fact aliases must be strings.")
+            normalized_subject = self._normalize_session_fact_text(subject)
+            normalized.append({
+                "subject": subject,
+                "subject_key": normalized_subject,
+                "attribute": attribute,
+                "attribute_key": self._normalize_session_fact_text(attribute),
+                "value": value,
+                "aliases": list(dict.fromkeys(
+                    alias.strip() for alias in aliases if alias.strip()
+                )),
+            })
+
+        records = existing_records
+        written = []
+        for new_fact in normalized:
+            existing = next(
+                (
+                    item for item in records
+                    if item.get("session_id") == self._state["session_id"]
+                    and item.get("subject_key") == new_fact["subject_key"]
+                    and item.get("attribute_key") == new_fact["attribute_key"]
+                ),
+                None,
+            )
+            record = {
+                **new_fact,
+                "scope": "session",
+                "session_id": self._state["session_id"],
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+            if existing is None:
+                records.append(record)
+            else:
+                existing.update(record)
+            written.append(deepcopy(record))
+        self._state["temporary_facts"]["session_facts"] = records
+        self._touch()
+        return written
+
+    def find_session_facts(
+        self,
+        *,
+        subject: Optional[str] = None,
+        attribute: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Return only current-session facts matching subject/alias and attribute."""
+        self.clear_expired()
+        subject_query = (
+            self._normalize_session_fact_text(subject) if subject else None
+        )
+        attribute_query = (
+            self._normalize_session_fact_text(attribute) if attribute else None
+        )
+        matches = []
+        records = self._state["temporary_facts"].get("session_facts", [])
+        if not isinstance(records, list):
+            return matches
+        for record in records:
+            if record.get("session_id") != self._state["session_id"]:
+                continue
+            if subject_query and subject_query not in {
+                record.get("subject_key"),
+                *(self._normalize_session_fact_text(alias) for alias in record.get("aliases", [])),
+            }:
+                continue
+            if attribute_query and record.get("attribute_key") != attribute_query:
+                continue
+            matches.append(deepcopy(record))
+        return matches
+
+    def forget_session_facts(
+        self,
+        *,
+        subject: Optional[str] = None,
+        attribute: Optional[str] = None,
+    ) -> int:
+        """Forget matching session facts without touching persistent memory."""
+        self.clear_expired()
+        subject_query = (
+            self._normalize_session_fact_text(subject) if subject else None
+        )
+        attribute_query = (
+            self._normalize_session_fact_text(attribute) if attribute else None
+        )
+        records = self._state["temporary_facts"].get("session_facts", [])
+        if not isinstance(records, list):
+            return 0
+        kept = []
+        removed = 0
+        for record in records:
+            subject_matches = not subject_query or subject_query in {
+                record.get("subject_key"),
+                *(self._normalize_session_fact_text(alias) for alias in record.get("aliases", [])),
+            }
+            attribute_matches = (
+                not attribute_query
+                or record.get("attribute_key") == attribute_query
+            )
+            if (
+                record.get("session_id") == self._state["session_id"]
+                and subject_matches
+                and attribute_matches
+            ):
+                removed += 1
+            else:
+                kept.append(record)
+        self._state["temporary_facts"]["session_facts"] = kept
+        if removed:
+            self._touch()
+        return removed
+
     # ------------------------------------------------------------------
     # Retrieved Memories Cache
     # ------------------------------------------------------------------

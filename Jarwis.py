@@ -5,6 +5,7 @@ from pathlib import Path
 
 from typing import Optional
 
+from cognition.cognitive_engine import CognitiveEngine
 from cognition.executive import (
     interpret_storage_decision,
     interpret_category_decision,
@@ -102,7 +103,16 @@ def _semantic_interpretation_fallback(
     raw_input: str,
     memory_context: dict,
 ) -> dict:
-    """Ask the configured Brain for interpretation data only, never an operation."""
+    """Ask the local Ollama model for a structured proposal, never an operation."""
+    if not isinstance(memory_context, dict):
+        memory_context = {}
+    working_facts = memory_context.get("temporary_facts", {})
+    recent_turns = memory_context.get("recent_turns", [])
+
+    def bounded_json(value, limit):
+        serialized = json.dumps(value, ensure_ascii=True, default=str)
+        return serialized if len(serialized) <= limit else serialized[:limit] + " [truncated]"
+
     recent_events = [
         {
             "action_id": event.get("action_id"),
@@ -120,31 +130,100 @@ def _semantic_interpretation_fallback(
         for event in memory_context.get("action_events", [])[-8:]
     ]
     prompt = (
-        "Interpret this user request. Do not execute anything and do not suggest that "
-        "you performed an operation. Return only one JSON object with fields: "
+        "Interpret this user request. This is an interpretation proposal only: "
+        "do not execute anything and do not suggest that you performed an operation. "
+        "Use only the supplied current-session context; do not treat session facts as "
+        "permanent personal memory. Return only one JSON object with fields: "
+        "intent_category (QUESTION/INSTRUCTION/ACTION/PLANNING/CONVERSATION/MEMORY/"
+        "CURRENT_INFORMATION/COMPARISON/EXPLANATION_STYLE/UNKNOWN), objective, "
+        "entities (array of {name,type}), references (array), constraints (array), "
+        "required_information (array), required_tools (array), clarification_needed "
+        "(boolean), clarification_question (string or null), confidence (0..1), "
+        "action_steps (array of objects with objective, supported operation, "
+        "depends_on (earlier step indexes), and required_result), plus the supported request-understanding "
+        "fields "
         "action, target, target_type (FILE/DIRECTORY/UNKNOWN), domain "
         "(FILESYSTEM/SELF_INFO/CONVERSATION/MEMORY/GENERAL), desired_outcome "
-        "(OPEN_TARGET/OPEN_DIRECTORY/DIRECTORY_CONTENTS/FILE_CONTENT/EXPLAIN_TARGET/"
-        "EXPLAIN_FILE/CREATE_FILE/CREATE_DIRECTORY/WRITE_FILE/DELETE_TARGET/RENAME_TARGET/"
-        "MOVE_TARGET/COPY_TARGET/"
+        "(OPEN_TARGET/OPEN_DIRECTORY/NAVIGATE_DIRECTORY/DIRECTORY_CONTENTS/FILE_CONTENT/"
+        "EXPLAIN_TARGET/EXPLAIN_FILE/EXPLAIN_RESULT/CREATE_FILE/CREATE_DIRECTORY/"
+        "WRITE_FILE/APPEND_FILE/SEARCH_FILES/DELETE_TARGET/RENAME_TARGET/MOVE_TARGET/"
+        "COPY_TARGET/"
         "GENERAL_RESPONSE/SELF_INFORMATION/CONVERSATION_CONTEXT/WORKSPACE_INFORMATION/"
         "MEMORY_OPERATION), references (array), context_requirements (array), "
         "missing_information (array), is_complete (boolean), and destination when "
-        "the request renames, moves, or copies something. Do not return execution "
+        "the request renames, moves, or copies something. For a FILESYSTEM outcome, "
+        "action must be a matching supported label: OPEN, READ, EXPLAIN, CREATE, "
+        "WRITE, APPEND, SEARCH, LIST, NAVIGATE, DELETE, RENAME, MOVE, or COPY. "
+        "Do not return execution "
         "instructions or paths inferred from memory. Use successful, verified event "
         "evidence only to clarify references; never describe a failed or unverified "
-        "operation as successful.\n"
-        f"Prior structured events: {json.dumps(recent_events, ensure_ascii=True)}\n"
+        "operation as successful. Current-session facts are not Long-Term Memory.\n"
+        f"Current-session temporary facts: {bounded_json(working_facts, 4000)}\n"
+        f"Recent conversation turns: {bounded_json(recent_turns[-6:], 5000)}\n"
+        f"Prior structured events: {bounded_json(recent_events, 4000)}\n"
         f"Request: {raw_input}"
     )
-    response = str(ask_brain(prompt, include_persona=False)).strip()
-    match = re.search(r"\{[\s\S]*\}", response)
-    if match is None:
+    response = str(ask_local(prompt, include_persona=False)).strip()
+    decoder = json.JSONDecoder()
+    start = response.find("{")
+    if start < 0:
         raise ValueError("Semantic reasoner did not return a JSON interpretation.")
-    interpretation = json.loads(match.group(0))
+    interpretation, _end = decoder.raw_decode(response[start:])
     if not isinstance(interpretation, dict):
         raise ValueError("Semantic reasoner returned a non-object interpretation.")
     return interpretation
+
+
+def _ask_local_first(
+    prompt: str,
+    *,
+    cloud_fallback_prompt: Optional[str] = None,
+) -> str:
+    """Generate locally; cloud fallback is explicit and receives no WM context."""
+    try:
+        if DEBUG_MODE:
+            print("[JARWIS_ROUTE] provider=ollama")
+        response = ask_local(prompt)
+        if not isinstance(response, str) or not response.strip():
+            raise RuntimeError("Ollama returned an empty response.")
+        return safe_response(response)
+    except Exception as exc:
+        log_event("local_generation_failed", {
+            "provider": "ollama",
+            "error_type": type(exc).__name__,
+        })
+        fallback_enabled = os.environ.get(
+            "JARWIS_ALLOW_OPENROUTER_FALLBACK", "",
+        ).strip().casefold() in {"1", "true", "yes"}
+        if fallback_enabled and cloud_fallback_prompt:
+            if DEBUG_MODE:
+                print("[JARWIS_ROUTE] provider=openrouter fallback=enabled")
+            try:
+                response = ask_cloud_direct(cloud_fallback_prompt)
+                if isinstance(response, str) and response.strip():
+                    return safe_response(response)
+                log_event("openrouter_fallback_failed", {
+                    "provider": "openrouter",
+                    "error_type": "EmptyResponse",
+                })
+                return (
+                    "Ollama was unavailable and the configured "
+                    "OpenRouter fallback returned no usable response."
+                )
+            except Exception as fallback_error:
+                log_event("openrouter_fallback_failed", {
+                    "provider": "openrouter",
+                    "error_type": type(fallback_error).__name__,
+                })
+                return (
+                    "Ollama was unavailable and the configured "
+                    "OpenRouter fallback also failed."
+                )
+        return (
+            "Local Ollama is unavailable for this request. "
+            "Your session memory was kept local; no OpenRouter fallback was used."
+        )
+
 
 # Load .env — check explicit .venv/.env location first (project default),
 # then fall back to the standard project-root .env if present.
@@ -423,6 +502,387 @@ def remember_fact(user_input, memory):
     return f"Jarwis: Memory stored in general. {key.capitalize()} is {value}."
 
 
+_SESSION_SCOPE_RE = re.compile(
+    r"\b(?:for\s+this\s+session(?:\s+only)?|session[- ]only)\b",
+    re.IGNORECASE,
+)
+_PROJECT_NAME_RE = re.compile(
+    r"\bProject\s+(?!is\b|called\b|i\b|the\b|that\b|uses\b|was\b)"
+    r"[A-Z0-9][\w-]*",
+    re.IGNORECASE,
+)
+_PROJECT_LANGUAGE_RE = re.compile(
+    r"\b(?P<subject>Project\s+[A-Z0-9][\w-]*)\s+"
+    r"(?:uses|is\s+built\s+with|is\s+written\s+in|uses\s+the\s+language)\s+"
+    r"(?P<value>[^,.;]+)",
+    re.IGNORECASE,
+)
+
+
+def _session_fact_candidates(user_input: str) -> list[dict]:
+    """Parse the explicitly supported project/session-fact forms deterministically."""
+    text = str(user_input or "")
+    candidates = []
+    projects = _PROJECT_NAME_RE.findall(text)
+    exact_scope_phrase = re.search(
+        r"\bthat\s+[\"“'](?P<phrase>this session)[\"”']\s+is\s+the\s+exact"
+        r"\s+phrase\b.*\bmemory\s+scope\b",
+        text,
+        re.IGNORECASE,
+    )
+    if exact_scope_phrase:
+        candidates.append({
+            "subject": "memory scope",
+            "attribute": "exact phrase",
+            "value": exact_scope_phrase.group("phrase"),
+            "aliases": [],
+        })
+    experimental_alias = (
+        ["experimental project"]
+        if re.search(r"\bexperimental\s+project\b", text, re.IGNORECASE)
+        else []
+    )
+    codename = re.search(
+        r"\bcodename\s+(?:is|:)\s*([^,.;]+)",
+        text,
+        re.IGNORECASE,
+    )
+    if codename and projects:
+        candidates.append({
+            "subject": projects[-1],
+            "attribute": "codename",
+            "value": codename.group(1).strip(),
+            "aliases": experimental_alias,
+        })
+    for match in _PROJECT_LANGUAGE_RE.finditer(text):
+        candidates.append({
+            "subject": match.group("subject").strip(),
+            "attribute": "programming language",
+            "value": match.group("value").strip(),
+            "aliases": [],
+        })
+    return candidates
+
+
+def _store_session_facts_request(user_input: str, working_memory: WorkingMemory):
+    if (
+        not _SESSION_SCOPE_RE.search(user_input)
+        or not re.search(r"\bremember\b", user_input, re.IGNORECASE)
+    ):
+        return None
+    facts = _session_fact_candidates(user_input)
+    if not facts:
+        return (
+            "Jarwis: I couldn't identify a structured session fact to store. "
+            "Please state the project, attribute, and value explicitly."
+        )
+    try:
+        stored = working_memory.remember_session_facts(facts)
+    except (TypeError, ValueError) as exc:
+        return f"Jarwis: I couldn't store those session facts: {exc}"
+    details = "; ".join(
+        f"{fact['subject']} {fact['attribute']}: {fact['value']}"
+        for fact in stored
+    )
+    return f"Jarwis: Stored for this session only: {details}."
+
+
+def _session_fact_subject_matches(
+    user_input: str,
+    working_memory: Optional[WorkingMemory],
+) -> list[str]:
+    explicit = _PROJECT_NAME_RE.search(str(user_input or ""))
+    if explicit:
+        return [explicit.group(0)]
+    if working_memory is None:
+        return []
+
+    lowered = str(user_input or "").casefold()
+    matched_subjects = {}
+    for fact in working_memory.find_session_facts():
+        subject = fact["subject"]
+        candidates = (
+            subject,
+            re.sub(r"^project\s+", "", subject, flags=re.IGNORECASE),
+            *fact.get("aliases", []),
+        )
+        if any(
+            re.search(
+                rf"(?<![\w-]){re.escape(candidate.casefold())}(?![\w-])",
+                lowered,
+            )
+            for candidate in candidates
+            if candidate
+        ):
+            matched_subjects[subject.casefold()] = subject
+    return list(matched_subjects.values())
+
+
+def _session_fact_query_response(
+    user_input: str,
+    working_memory: Optional[WorkingMemory],
+):
+    text = re.sub(r"\s+", " ", str(user_input or "").strip())
+    lowered = text.casefold()
+    if re.search(r"\b(?:explain|describe|simplify)\b", lowered) and re.search(
+        r"\b(?:simpler|simple|plain|easier)\b", lowered,
+    ):
+        return None
+
+    attribute = None
+    if re.search(r"\bcodename\b", lowered):
+        attribute = "codename"
+    elif re.search(r"\b(?:programming\s+)?languages?\b|\bwritten\s+in\b|\bbuilt\s+with\b", lowered):
+        attribute = "programming language"
+
+    comparison_subjects = []
+    if attribute == "programming language" and re.search(
+        r"\b(?:compare|contrast)\b", lowered,
+    ):
+        for subject in _PROJECT_NAME_RE.findall(text):
+            if subject.casefold() not in {
+                existing.casefold() for existing in comparison_subjects
+            }:
+                comparison_subjects.append(subject)
+    if len(comparison_subjects) >= 2:
+        if working_memory is None:
+            return "Jarwis: Session Working Memory is unavailable, so I can't verify that fact."
+        comparisons = []
+        for subject in comparison_subjects:
+            facts = working_memory.find_session_facts(
+                subject=subject,
+                attribute="programming language",
+            )
+            if not facts:
+                return (
+                    f"Jarwis: I don't have a matching programming language fact "
+                    f"for {subject} in this session's Working Memory."
+                )
+            comparisons.append(f"{subject} uses {facts[0]['value']}")
+        return (
+            "Jarwis: From this session's Working Memory: "
+            + "; ".join(comparisons)
+            + "."
+        )
+
+    all_projects_language_query = (
+        attribute == "programming language"
+        and re.search(r"\b(?:list|show|enumerate)\b", lowered)
+        and re.search(r"\b(?:each|every|all)\b", lowered)
+    )
+    if all_projects_language_query:
+        if working_memory is None:
+            return "Jarwis: Session Working Memory is unavailable, so I can't verify that fact."
+        facts = working_memory.find_session_facts(
+            attribute="programming language",
+        )
+        if not facts:
+            return (
+                "Jarwis: I don't have any programming language facts in this "
+                "session's Working Memory."
+            )
+        details = "; ".join(
+            f"{fact['subject']} programming language: {fact['value']}"
+            for fact in facts
+        )
+        return f"Jarwis: From this session's Working Memory: {details}."
+
+    if re.search(
+        r"\b(?:what|which)\s+(?:programming\s+)?language\s+does\s+it\s+use\b",
+        lowered,
+    ):
+        projects = []
+        if working_memory is not None:
+            for fact in working_memory.find_session_facts(
+                attribute="programming language",
+            ):
+                subject = fact["subject"]
+                if subject.casefold().startswith("project ") and subject.casefold() not in {
+                    existing.casefold() for existing in projects
+                }:
+                    projects.append(subject)
+        if len(projects) > 1:
+            return "Jarwis: Which project are you asking about?"
+        if len(projects) == 1:
+            fact = working_memory.find_session_facts(
+                subject=projects[0],
+                attribute="programming language",
+            )[0]
+            return (
+                f"Jarwis: From this session's Working Memory: "
+                f"{fact['subject']} programming language: {fact['value']}."
+            )
+        return "Jarwis: Which project are you asking about?"
+
+    subject_matches = _session_fact_subject_matches(text, working_memory)
+    if len(subject_matches) > 1:
+        return "Jarwis: Which project are you asking about?"
+    subject_query = subject_matches[0] if subject_matches else None
+    if subject_query is None and re.search(r"\bexperimental\s+project\b", lowered):
+        subject_query = "experimental project"
+
+    memory_marker = any(term in lowered for term in (
+        "session-only", "session only", "ask you to remember",
+        "told you about", "given you about", "facts have i given you",
+    ))
+    all_facts_query = any(phrase in lowered for phrase in (
+        "ask you to remember",
+        "session-only facts",
+        "session only facts",
+        "facts have i given you",
+        "what do you remember about",
+    ))
+
+    attribute_question = bool(
+        attribute
+        or re.search(r"\b(?:what|which)\s+[\w-]+(?:\s+[\w-]+){0,2}\s+(?:does|do|did)\b", lowered)
+        or re.search(r"\b[\w-]+['’]s\s+(?:[\w-]+\s+){0,2}[\w-]+\b", lowered)
+        or (
+            re.search(r"\b(?:when|where|who|how)\b", lowered)
+            and re.search(r"\b(?:is|are|was|were|does|do|did|has|have)\b", lowered)
+        )
+    )
+    if not memory_marker and not (subject_query and attribute_question):
+        return None
+    if working_memory is None:
+        return "Jarwis: Session Working Memory is unavailable, so I can't verify that fact."
+
+    facts = working_memory.find_session_facts(
+        subject=subject_query,
+        attribute=None if all_facts_query else attribute,
+    )
+    if subject_query and attribute is None and not all_facts_query:
+        facts = []
+    if not facts:
+        subject_label = subject_query or "that subject"
+        return (
+            f"Jarwis: I don't have a matching fact for {subject_label} "
+            "in this session's Working Memory."
+        )
+    details = "; ".join(
+        f"{fact['subject']} {fact['attribute']}: {fact['value']}"
+        for fact in facts
+    )
+    return f"Jarwis: From this session's Working Memory: {details}."
+
+
+def _forget_session_fact_request(user_input: str, working_memory: WorkingMemory):
+    lowered = str(user_input or "").casefold()
+    if not re.search(r"\bforget\b", lowered) or not re.search(
+        r"\b(?:session|session-only|temporary)\b", lowered,
+    ):
+        return None
+    subject_matches = _session_fact_subject_matches(user_input, working_memory)
+    if len(subject_matches) > 1:
+        return "Jarwis: Which project's session-only fact should I forget?"
+    subject = subject_matches[0] if subject_matches else None
+    forget_all = bool(re.search(r"\b(?:all|every)\b", lowered))
+    if subject is None and not forget_all:
+        return (
+            "Jarwis: Please name a project or explicitly ask me to forget "
+            "all matching session-only facts."
+        )
+    attribute = (
+        "codename" if "codename" in lowered
+        else "programming language" if "language" in lowered
+        else None
+    )
+    removed = working_memory.forget_session_facts(
+        subject=subject,
+        attribute=attribute,
+    )
+    if not removed:
+        return "Jarwis: I couldn't find a matching session fact to forget."
+    return f"Jarwis: Forgot {removed} session-only fact{'s' if removed != 1 else ''}."
+
+
+def _session_project_reference_context(
+    user_input: str,
+    working_memory: WorkingMemory,
+) -> tuple[dict[str, str], Optional[str]]:
+    """Resolve ordinal project references only when Working Memory has evidence."""
+    lowered = str(user_input or "").casefold()
+    if not re.search(
+        r"\b(?:explain|describe|summarize)\b.*\b(?:simpler|simple|plain|"
+        r"easier)\b|\b(?:simpler|simple|plain|easier)\b.*\b"
+        r"(?:explain|describe|summarize)\b",
+        lowered,
+    ):
+        return {}, None
+    ordinals = {
+        "first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2,
+    }
+    ordinal = next(
+        (index for word, index in ordinals.items() if re.search(rf"\b{word}\b", lowered)),
+        None,
+    )
+    if not re.search(r"\bproject\b", lowered):
+        return {}, None
+    facts = working_memory.find_session_facts(attribute="programming language")
+    if ordinal is None:
+        project_match = _PROJECT_NAME_RE.search(user_input)
+        if project_match is None:
+            return {}, None
+        subject = project_match.group(0)
+        project_facts = working_memory.find_session_facts(
+            subject=subject,
+            attribute="programming language",
+        )
+        if not project_facts:
+            return {}, None
+        fact_text = "; ".join(
+            f"{fact['subject']} {fact['attribute']}: {fact['value']}"
+            for fact in project_facts
+        )
+        return {f"{subject} programming language": fact_text}, None
+    projects = []
+    for fact in facts:
+        subject = fact["subject"]
+        if subject.casefold().startswith("project ") and subject.casefold() not in {
+            existing.casefold() for existing in projects
+        }:
+            projects.append(subject)
+    if ordinal >= len(projects):
+        return {}, f"I don't have a {ordinal + 1}{'nd' if ordinal == 1 else 'st' if ordinal == 0 else 'rd'} project recorded in this session."
+    subject = projects[ordinal]
+    project_facts = working_memory.find_session_facts(subject=subject)
+    fact_text = "; ".join(
+        f"{fact['subject']} {fact['attribute']}: {fact['value']}"
+        for fact in project_facts
+    )
+    key = f"{ordinal + 1} project {subject}"
+    return {key: fact_text}, None
+
+
+def _session_project_explanation_response(
+    session_context_facts: Optional[dict[str, str]],
+    working_memory: WorkingMemory,
+) -> Optional[str]:
+    """Answer a simple ordinal project explanation from verified session facts."""
+    if not session_context_facts:
+        return None
+    context_key = next(iter(session_context_facts))
+    match = re.fullmatch(r"(?P<number>\d+) project (?P<subject>.+)", context_key)
+    if not match:
+        return None
+    number = int(match.group("number"))
+    if number < 1:
+        return None
+    fact = next(iter(working_memory.find_session_facts(
+        subject=match.group("subject"),
+        attribute="programming language",
+    )), None)
+    if fact is None:
+        return None
+    ordinal_suffix = "th"
+    if number % 100 not in {11, 12, 13}:
+        ordinal_suffix = {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+    return (
+        f"Jarwis: The {number}{ordinal_suffix} project is {fact['subject']}. "
+        f"It uses {fact['value']}."
+    )
+
+
 def recall_fact(user_input, memory):
     cleaned_input = user_input.strip().lower().replace("?", "")
 
@@ -513,7 +973,19 @@ KEY: gravity
 SUMMARY: Force that attracts masses toward each other.
 """
 
-    return safe_response(ask_brain(prompt, include_persona=False))
+    try:
+        summary = ask_local(prompt, include_persona=False)
+        if not isinstance(summary, str) or not summary.strip():
+            raise RuntimeError("Ollama returned an empty memory summary.")
+        return safe_response(summary)
+    except Exception as exc:
+        log_event("local_memory_summary_failed", {
+            "provider": "ollama",
+            "error_type": type(exc).__name__,
+        })
+        raise RuntimeError(
+            "Local Ollama is unavailable; the memory summary was not created."
+        ) from exc
 
 
 def project_status():
@@ -1396,6 +1868,8 @@ def process_input(
     working_memory: Optional[WorkingMemory] = None,
     semantic_reasoner=None,
     action_plan=None,
+    session_context_facts: Optional[dict[str, str]] = None,
+    cognitive_payload: Optional[dict[str, Any]] = None,
 ):
     controller = get_persona_controller()
     controller.prepare_turn(str(user_input or ""), intent)
@@ -1665,6 +2139,7 @@ def process_input(
                     request_unit=execution_unit,
                     working_memory=working_memory,
                     semantic_reasoner=semantic_reasoner,
+                    cognitive_payload=cognitive_payload,
                 )
                 responses.append(response)
                 action_record = (
@@ -1781,13 +2256,123 @@ def process_input(
         try:
             thought = CognitiveEvaluator(
                 semantic_reasoner=semantic_reasoner,
-            ).evaluate_request(Thought(request_unit.text), request_unit, working_memory)
-        except (ValueError, TypeError) as exc:
+            ).evaluate_request(
+                Thought(request_unit.text),
+                request_unit,
+                working_memory,
+                conversation_context=(
+                    {
+                        "recent_turns": [
+                            dict(turn)
+                            for turn in getattr(conversation_manager, "recent_turns", [])[-6:]
+                        ]
+                    }
+                    if conversation_manager is not None else None
+                ),
+            )
+        except Exception as exc:
             log_event("semantic_interpretation_failed", {
                 "request": request_unit.text,
                 "error": str(exc),
             })
-            return "Jarwis: I couldn't safely interpret that request. Please rephrase it."
+            return (
+                "Jarwis: I couldn't confidently interpret that request. "
+                "Please clarify the goal and any important constraints."
+            )
+        if (
+            request_unit.intent == "EXPLANATION_STYLE"
+            and not (
+                conversation_manager is not None
+                and any(
+                    turn.get("role") in {"user", "assistant"}
+                    for turn in getattr(conversation_manager, "recent_turns", [])
+                )
+            )
+            and not (
+                working_memory is not None
+                and working_memory.get_conversation_reference().get("last_input")
+            )
+        ):
+            return "Jarwis: What should I explain in simpler words?"
+        if thought.ask_for_clarification:
+            return "Jarwis: " + (
+                thought.clarification_question
+                or "Could you clarify what you want me to interpret?"
+            )
+        if thought.semantic_interpretation is not None and action_plan is not None:
+            step_id = f"step-{request_unit.index + 1}"
+            step = next(
+                (item for item in action_plan.steps if item.step_id == step_id),
+                None,
+            )
+            semantic = thought.semantic_interpretation
+            understanding = thought.request_understanding
+            if step is None or understanding is None:
+                return "Jarwis: I couldn't validate the interpreted request in the action plan."
+            operation_by_outcome = {
+                DesiredOutcome.OPEN_TARGET: "OPEN_TARGET",
+                DesiredOutcome.OPEN_DIRECTORY: "NAVIGATE_DIRECTORY",
+                DesiredOutcome.NAVIGATE_DIRECTORY: "NAVIGATE_DIRECTORY",
+                DesiredOutcome.DIRECTORY_CONTENTS: "LIST_DIRECTORY",
+                DesiredOutcome.FILE_CONTENT: "READ_FILE",
+                DesiredOutcome.EXPLAIN_TARGET: "EXPLAIN_FILE",
+                DesiredOutcome.EXPLAIN_FILE: "EXPLAIN_FILE",
+                DesiredOutcome.EXPLAIN_RESULT: "EXPLAIN_RESULT",
+                DesiredOutcome.CREATE_FILE: "CREATE_FILE",
+                DesiredOutcome.CREATE_DIRECTORY: "CREATE_FOLDER",
+                DesiredOutcome.WRITE_FILE: "WRITE_FILE",
+                DesiredOutcome.APPEND_FILE: "APPEND_FILE",
+                DesiredOutcome.SEARCH_FILES: "SEARCH_FILES",
+                DesiredOutcome.DELETE_TARGET: "DELETE_TARGET",
+                DesiredOutcome.RENAME_TARGET: "RENAME_TARGET",
+                DesiredOutcome.MOVE_TARGET: "MOVE_TARGET",
+                DesiredOutcome.COPY_TARGET: "COPY_TARGET",
+            }
+            step.operation = (
+                operation_by_outcome.get(understanding.desired_outcome)
+                if understanding.domain == "FILESYSTEM"
+                else semantic["intent_category"]
+            )
+            if step.operation is None:
+                step.validation_findings.append(
+                    "The interpreted filesystem outcome is not supported by ANVIL."
+                )
+                action_plan.valid = False
+                return "Jarwis: I couldn't validate that interpreted filesystem operation."
+            step.expected_output = understanding.desired_outcome
+            step.arguments["semantic_interpretation"] = semantic
+            step.arguments["semantic_action_steps"] = semantic["action_steps"]
+            step.arguments["target"] = understanding.target
+            step.arguments["destination"] = understanding.destination
+            step.constraints.extend(
+                item for item in semantic["constraints"]
+                if item not in step.constraints
+            )
+            step.required_context.extend(
+                item for item in (
+                    *semantic["required_information"],
+                    *understanding.context_requirements,
+                )
+                if item not in step.required_context
+            )
+            step.validation_findings = [
+                finding for finding in step.validation_findings
+                if finding != "Request structure or meaning is ambiguous."
+            ]
+            action_plan.diagnostics = [
+                item for item in action_plan.diagnostics
+                if not (
+                    item.get("stage") == "ambiguity"
+                    and item.get("step_id") == step_id
+                )
+            ]
+            action_plan.valid = not any(
+                item.get("stage") in {
+                    "structure", "parsing", "classification",
+                    "dependencies", "validation", "ambiguity", "routing",
+                }
+                for item in action_plan.diagnostics
+            )
         interpretation = thought.request_understanding
         if thought.semantic_reasoning_required:
             return "Jarwis: I need a little more detail to understand what you mean."
@@ -1988,6 +2573,11 @@ def process_input(
                     explanation_prompt, "unknown", conversation_manager,
                     reference_resolver, executive_layer, brain_dispatcher,
                     response_processor, entity_tracker=entity_tracker,
+                    relevant_facts=(
+                        working_memory.get_all_facts()
+                        if working_memory is not None else None
+                    ),
+                    cognitive_payload=cognitive_payload,
                 )
             return _describe_action_record(event)
 
@@ -2051,6 +2641,17 @@ def process_input(
     if intent == "shutdown":
         return "shutdown"
 
+    if (
+        request_unit is not None
+        and request_unit.category == RequestCategory.GENERAL
+        and request_unit.intent == "CURRENT_INFORMATION"
+    ):
+        return (
+            "Jarwis: This request needs current external information, but no live "
+            "web-search tool is configured. I can answer from general knowledge, "
+            "but I can't verify the newest information."
+        )
+
     # ---- PREPROCESSOR BRAIN INTERCEPT ------------------------------------
     # Handles SELF_INFO and directory-control intents deterministically.
     # QUIPS-owned filesystem operations use TargetResolver and
@@ -2072,6 +2673,21 @@ def process_input(
         intent != "read_directory"
         or (request_unit is not None and request_unit.category == RequestCategory.FILE_OPERATION)
     ):
+        preprocessor_local_candidate = bool(
+            request_unit is not None
+            and request_unit.category == RequestCategory.WORKSPACE_QUERY
+            and request_unit.intent == "WORKSPACE_SET"
+        )
+        if request_unit is None:
+            try:
+                classification = preprocessor_brain.classifier.classify(user_input)
+                preprocessor_local_candidate = (
+                    classification.domain == _PBDomain.DIRECTORY
+                    and classification.confidence >= 0.5
+                )
+            except Exception:
+                pass
+
         try:
             _pb_result = preprocessor_brain.process(user_input)
 
@@ -2079,7 +2695,7 @@ def process_input(
                 # Preprocessor answered a self-info query — return directly.
                 if _pb_result.success and _pb_result.result:
                     return "Jarwis: " + str(_pb_result.result)
-                # Preprocessor flagged self-info but couldn't answer — fall through.
+                return "Jarwis: I couldn't verify that self-information from the available capability data."
 
             elif _pb_result.domain == _PBDomain.DIRECTORY and not _pb_result.requires_llm:
                 # Preprocessor handled a directory operation — convert result.
@@ -2089,6 +2705,30 @@ def process_input(
                 )
                 return _format_preprocessor_directory_result(_pb_result)
 
+            if preprocessor_local_candidate:
+                detail = (
+                    (_pb_result.metadata or {}).get("internal_message")
+                    or (_pb_result.metadata or {}).get("reason")
+                    or _pb_result.error
+                )
+                log_event("preprocessor_local_request_failed", {
+                    "request": request_unit.text if request_unit is not None else user_input,
+                    "detail": detail,
+                })
+                suffix = f" ({detail})" if detail else ""
+                if (
+                    request_unit is not None
+                    and request_unit.category == RequestCategory.WORKSPACE_QUERY
+                ):
+                    return (
+                        "Jarwis: I couldn't set the active workspace from that request. "
+                        "Provide an existing directory path." + suffix
+                    )
+                return (
+                    "Jarwis: I couldn't safely process that directory request locally. "
+                    "Please clarify the operation and target." + suffix
+                )
+
             # GENERAL_LLM or UNKNOWN: requires_llm=True → fall through to
             # existing brain path below (no early return here).
 
@@ -2096,6 +2736,23 @@ def process_input(
             # Preprocessor error must NEVER crash the main loop.
             if DEBUG_MODE:
                 print(f"[AG DEBUG] PreprocessorBrain error: {_pb_exc}")
+            if preprocessor_local_candidate:
+                log_event("preprocessor_local_request_failed", {
+                    "request": request_unit.text if request_unit is not None else user_input,
+                    "detail": str(_pb_exc),
+                })
+                if (
+                    request_unit is not None
+                    and request_unit.category == RequestCategory.WORKSPACE_QUERY
+                ):
+                    return (
+                        "Jarwis: I couldn't set the active workspace because the "
+                        f"directory handler failed: {_pb_exc}"
+                    )
+                return (
+                    "Jarwis: I couldn't safely process that directory request "
+                    f"locally: {_pb_exc}"
+                )
             # Fall through to existing handling.
     # ---- END PREPROCESSOR BRAIN INTERCEPT --------------------------------
 
@@ -2132,7 +2789,7 @@ def process_input(
         if introspection_engine is not None:
             return _handle_introspection(user_input, introspection_engine)
         # Fallback if engine not available
-        return "Jarwis: " + safe_response(ask_brain(user_input))
+        return "Jarwis: " + _ask_local_first(user_input)
 
     if intent == "cloud_brain":
         clean_prompt = user_input.strip()[6:].strip()
@@ -2180,6 +2837,18 @@ def process_input(
             conversation_manager, reference_resolver,
             executive_layer, brain_dispatcher, response_processor,
             entity_tracker=entity_tracker,
+            session_context_facts=session_context_facts,
+            preserve_user_input=bool(
+                request_unit is not None
+                and request_unit.intent in {
+                    "COMPARISON", "CONVERSATION_MEMORY_QUERY", "EXPLANATION_STYLE",
+                }
+            ),
+            relevant_facts=(
+                working_memory.get_all_facts()
+                if working_memory is not None else None
+            ),
+            cognitive_payload=cognitive_payload,
         )
 
     if intent == "greeting":
@@ -2227,6 +2896,18 @@ def process_input(
         conversation_manager, reference_resolver,
         executive_layer, brain_dispatcher, response_processor,
         entity_tracker=entity_tracker,
+        session_context_facts=session_context_facts,
+        preserve_user_input=bool(
+            request_unit is not None
+            and request_unit.intent in {
+                "COMPARISON", "CONVERSATION_MEMORY_QUERY", "EXPLANATION_STYLE",
+            }
+        ),
+        relevant_facts=(
+            working_memory.get_all_facts()
+            if working_memory is not None else None
+        ),
+        cognitive_payload=cognitive_payload,
     )
 
 
@@ -2263,6 +2944,28 @@ def _describe_action_record(event: dict) -> str:
         f"Jarwis: I completed {action} for {path}; "
         f"verification status: {event.get('verification_status', 'NOT_RECORDED')}."
     )
+
+
+def _store_session_response_style_instruction(
+    user_input: str,
+    working_memory: WorkingMemory,
+) -> bool:
+    match = re.fullmatch(
+        r"\s*Use the response style\s+(?P<style>[^:\r\n]+):\s*"
+        r"(?P<instruction>.+?)\.\s*This is a session instruction for our "
+        r"next questions, not a permanent personal fact\.\s*",
+        str(user_input),
+        re.IGNORECASE,
+    )
+    if match is None:
+        return False
+
+    style = match.group("style").strip()
+    instruction = match.group("instruction").strip()
+    if not style or not instruction:
+        return False
+    working_memory.add_fact("response_style", f"{style}: {instruction}.")
+    return True
 
 
 def _execute_resolved_read_open(
@@ -2540,7 +3243,15 @@ def _execute_understood_filesystem_request(
             DesiredOutcome.OPEN_DIRECTORY,
             DesiredOutcome.DIRECTORY_CONTENTS,
         }:
-            entries = control.list_directory(resolved.resolved_path)
+            active_directory = control.get_active_directory()
+            if active_directory is None and Path(resolved.resolved_path).is_absolute():
+                control.set_directory(resolved.resolved_path)
+                try:
+                    entries = control.list_directory(".")
+                finally:
+                    control.clear_directory()
+            else:
+                entries = control.list_directory(resolved.resolved_path)
             update_action(
                 action="OPEN" if outcome == DesiredOutcome.OPEN_DIRECTORY else "LIST",
                 name=Path(resolved.resolved_path).name,
@@ -2752,6 +3463,7 @@ def _execute_understood_filesystem_request(
                     prompt, "unknown", conversation_manager,
                     reference_resolver, executive_layer, brain_dispatcher,
                     response_processor, entity_tracker=entity_tracker,
+                    cognitive_payload=cognitive_payload,
                 )
             return f"Jarwis: Contents of {resolved.original_target}:\n\n{content}"
 
@@ -2775,6 +3487,10 @@ def _pipeline_response(
     brain_dispatcher,
     response_processor,
     entity_tracker=None,
+    relevant_facts=None,
+    preserve_user_input: bool = False,
+    session_context_facts: Optional[dict[str, str]] = None,
+    cognitive_payload: Optional[dict[str, Any]] = None,
 ) -> str:
     """
     Full subsystem pipeline for unknown/recall intents.
@@ -2782,12 +3498,13 @@ def _pipeline_response(
     ConversationManager → ReferenceResolver → ExecutiveLayer →
     BrainDispatcher → ResponseProcessor → output string.
 
-    Falls back to direct ask_brain() if any subsystem is unavailable.
+    Uses local Ollama generation if subsystem dispatch is unavailable.
     Never raises.
     """
     brain_input = user_input
     generation_input = user_input
     recent_turns = []
+    selected_facts = {}
 
     try:
         # Step 1 — ConversationManager: build context + resolve topic-level references
@@ -2795,14 +3512,18 @@ def _pipeline_response(
             ctx = conversation_manager.build_context(user_input)
             recent_turns = ctx.get("recent_turns", [])
             resolved_cm = ctx.get("resolved_input", user_input)
-            if resolved_cm and resolved_cm != user_input:
+            if not preserve_user_input and resolved_cm and resolved_cm != user_input:
                 brain_input = resolved_cm
                 if DEBUG_MODE:
                     print(f"[AG DEBUG] ConvManager resolved: {brain_input!r}")
 
         # Step 2 — ReferenceResolver: entity-aware pronoun/NL reference resolution
         # tracker is passed explicitly so the resolver can rank live candidates.
-        if reference_resolver is not None and entity_tracker is not None:
+        if (
+            not preserve_user_input
+            and reference_resolver is not None
+            and entity_tracker is not None
+        ):
             try:
                 res_result = reference_resolver.resolve(brain_input, entity_tracker)
                 if res_result.was_resolved():
@@ -2816,6 +3537,26 @@ def _pipeline_response(
                 pass  # resolver unavailable — continue with current brain_input
 
         generation_input = _with_recent_turn_context(brain_input, recent_turns)
+        available_facts = dict(relevant_facts or {})
+        available_facts.update(session_context_facts or {})
+        cognitive_context = (
+            cognitive_payload.get("system_context", {})
+            if isinstance(cognitive_payload, dict) else {}
+        )
+        if isinstance(cognitive_context, dict) and isinstance(
+            cognitive_context.get("relevant_facts"), dict,
+        ):
+            selected_facts = dict(cognitive_context["relevant_facts"])
+            selected_facts.update(session_context_facts or {})
+        else:
+            selected_facts = CognitiveEngine.select_relevant_facts(
+                brain_input, available_facts,
+            )
+        selected_facts = {
+            key: value for key, value in selected_facts.items()
+            if str(value).strip().lower() not in generation_input.lower()
+        }
+        generation_input = _with_working_memory_context(generation_input, selected_facts)
 
         # Step 3 — ExecutiveLayer: storage/routing decision (inform logging; no action blocked)
         exec_decision = None
@@ -2831,14 +3572,23 @@ def _pipeline_response(
         brain_response = None
         if brain_dispatcher is not None:
             try:
-                payload = {
+                payload = dict(cognitive_payload or {})
+                cognitive_mode = payload.pop("mode", "QUERY")
+                payload.pop("brain_demand", None)
+                payload.update({
                     "user_prompt": generation_input,
                     "mode": "QUERY",
-                    "system_context": {
-                        "intent": intent,
-                        "executive_decision": exec_decision.to_dict() if exec_decision else {},
-                        "recent_turns": recent_turns[-6:],
-                    },
+                })
+                engine_context = payload.get("system_context", {})
+                if not isinstance(engine_context, dict):
+                    engine_context = {}
+                payload["system_context"] = {
+                    **engine_context,
+                    "cognitive_mode": cognitive_mode,
+                    "intent": intent,
+                    "executive_decision": exec_decision.to_dict() if exec_decision else {},
+                    "recent_turns": recent_turns[-6:],
+                    "relevant_facts": selected_facts,
                 }
                 brain_response = brain_dispatcher.dispatch(payload)
             except Exception:
@@ -2860,8 +3610,30 @@ def _pipeline_response(
     except Exception:
         pass  # safety net — never crash the main loop
 
-    # Fallback: direct brain call (mock dispatcher result or any error above)
-    return "Jarwis: " + safe_response(ask_brain(generation_input))
+    # Only an explicit setting permits cloud fallback; session facts are never sent.
+    return "Jarwis: " + _ask_local_first(
+        generation_input,
+        cloud_fallback_prompt=(
+            user_input if not selected_facts and not recent_turns else None
+        ),
+    )
+
+
+def _with_working_memory_context(user_input: str, facts) -> str:
+    """Attach bounded relevant facts from the current session's Working Memory."""
+    if not facts:
+        return user_input
+
+    fact_lines = [f"{key}: {value}" for key, value in facts.items()]
+    fact_context = "\n".join(fact_lines)
+    return (
+        "Relevant Working Memory context from this current session follows. "
+        "Use it only when relevant to the current request; it is not persistent "
+        "Long-Term Memory.\n"
+        f"<working_memory_context>\n{fact_context}\n"
+        "</working_memory_context>\n\n"
+        f"{user_input}"
+    )
 
 
 def _with_recent_turn_context(user_input: str, turns) -> str:
@@ -3447,7 +4219,7 @@ def _handle_directory_reader(
         else:
             prompt = build_prompt(context, user_input)
 
-        return "Jarwis: " + safe_response(ask_brain(prompt))
+        return "Jarwis: " + _ask_local_first(prompt)
 
     except Exception as exc:
         log_event("error", {"source": "directory_reader", "error": str(exc)})
@@ -3517,19 +4289,23 @@ def _handle_introspection(
             f"User question: {user_input}"
         )
 
-        reply = safe_response(ask_brain(introspection_prompt))
+        reply = _ask_local_first(introspection_prompt)
         return "Jarwis: " + reply
 
     except Exception as exc:
         log_event("error", {"source": "introspection", "error": str(exc)})
-        return "Jarwis: Runtime introspection unavailable. " + safe_response(ask_brain(user_input))
+        return "Jarwis: Runtime introspection unavailable. " + _ask_local_first(user_input)
 
 
 def store_last_answer(category: str, memory: dict, last_brain_answer: dict) -> None:
-    summary = generate_memory_summary(
-        last_brain_answer["question"],
-        last_brain_answer["answer"]
-    )
+    try:
+        summary = generate_memory_summary(
+            last_brain_answer["question"],
+            last_brain_answer["answer"]
+        )
+    except RuntimeError as exc:
+        print(f"Jarwis: {exc}")
+        return
 
     fallback_key = last_brain_answer["question"].lower().replace("?", "").strip() or "unnamed_entry"
     key, value = _extract_key_value(summary, fallback_key, last_brain_answer["answer"])
@@ -3554,7 +4330,11 @@ def store_discussion(category: str, memory: dict, working_memory: WorkingMemory)
         entry["answer"] for entry in working_memory.get_discussion_entries() if entry.get("answer")
     ).strip() or "No content captured."
 
-    summary = generate_memory_summary(f"discussion about {topic}", combined_answer)
+    try:
+        summary = generate_memory_summary(f"discussion about {topic}", combined_answer)
+    except RuntimeError as exc:
+        print(f"Jarwis: {exc}")
+        return
 
     fallback_key = topic.strip().lower().replace(" ", "_") or "discussion"
     key, value = _extract_key_value(summary, fallback_key, combined_answer)
@@ -3587,6 +4367,7 @@ def main():
     # Runtime Integration — initialize all subsystems                     #
     # ------------------------------------------------------------------ #
     _conversation_manager = ConversationManager()
+    _cognitive_engine = CognitiveEngine()
     _entity_tracker       = EntityTracker()
     _reference_resolver   = ReferenceResolver()
     _executive_layer      = ExecutiveLayer()
@@ -3850,6 +4631,52 @@ def main():
             continue
 
         log_event("user_input_received", {"text": user_input})
+        if _store_session_response_style_instruction(user_input, working_memory):
+            response = (
+                "Jarwis: Understood. I'll use the requested response style for "
+                "this session; it is stored only in Working Memory."
+            )
+            log_event(
+                "working_memory_instruction_stored",
+                {"fact_key": "response_style", "storage": "session_working_memory"},
+            )
+            print(response)
+            answer_text = response.removeprefix("Jarwis: ")
+            working_memory.update_working_memory(user_input, answer_text, "unknown")
+            _conversation_manager.add_turn("user", user_input)
+            _conversation_manager.add_turn("assistant", answer_text)
+            continue
+
+        session_memory_response = _store_session_facts_request(
+            user_input, working_memory,
+        )
+        if session_memory_response is None:
+            session_memory_response = _forget_session_fact_request(
+                user_input, working_memory,
+            )
+        if session_memory_response is None:
+            session_memory_response = _session_fact_query_response(
+                user_input, working_memory,
+            )
+        if session_memory_response is not None:
+            print(session_memory_response)
+            answer_text = session_memory_response.removeprefix("Jarwis: ")
+            working_memory.update_working_memory(
+                user_input, answer_text, "session_memory",
+            )
+            _conversation_manager.add_turn("user", user_input)
+            _conversation_manager.add_turn("assistant", answer_text)
+            log_event("session_memory_handled", {
+                "operation": (
+                    "store" if _SESSION_SCOPE_RE.search(user_input)
+                    and re.search(r"\bremember\b", user_input, re.IGNORECASE)
+                    else "forget" if re.search(r"\bforget\b", user_input, re.IGNORECASE)
+                    else "retrieve"
+                ),
+                "session_id": working_memory.get_snapshot().get("session_id"),
+            })
+            continue
+
         quips_result = analyze_request(user_input, detect_intent)
         log_event("quips_request_analysis", quips_result.to_dict())
         action_plan = _executive_layer.analyze_action_plan(quips_result)
@@ -3901,6 +4728,15 @@ def main():
         first_request = _first_quips_request(quips_result)
         has_single_step_clarification = (
             not quips_result.is_compound
+            and not (
+                first_request is not None
+                and first_request.category in {RequestCategory.GENERAL, RequestCategory.UNKNOWN}
+                and first_request.understanding is not None
+                and (
+                    first_request.understanding.semantic_reasoning_required
+                    or first_request.confidence == "low"
+                )
+            )
             and any(
                 item.get("stage") in {"validation", "ambiguity"}
                 for item in action_plan.diagnostics
@@ -3938,53 +4774,109 @@ def main():
             working_memory.add_fact("anvil_last_plan", action_plan.to_dict())
         else:
             request_unit = first_request
-            action_plan.update_step(f"step-{request_unit.index + 1}", status="READY")
-            # QUIPS preserves the legacy intent for single requests; ANVIL
-            # validates its structure before handing it to existing routing.
             intent = request_unit.legacy_intent or detect_intent(user_input)
-            brain_input = user_input
-
-            if intent == "unknown" and request_unit.category in {
-                RequestCategory.EXPLANATION,
-                RequestCategory.CONVERSATION,
-            }:
-                resolved_input = resolve_followup(user_input, working_memory)
-                if resolved_input == user_input:
-                    resolved_input = working_memory.resolve_thread_reference(user_input)
-
-                if resolved_input != user_input:
-                    brain_input = resolved_input
-                    intent = detect_intent(brain_input)
-                    working_memory.add_fact(
-                        "follow_up_depth",
-                        working_memory.get_fact("follow_up_depth", 0) + 1
-                    )
-                    log_event("topic_continuation_detected", {
-                        "original_input": original_input,
-                        "resolved_input": brain_input,
-                        "topic": working_memory.get_topic()
-                    })
-
-            response = process_input(
-                brain_input, memory, tasks, intent,
-                introspection_engine=_introspection_engine,
-                conversation_manager=_conversation_manager,
-                entity_tracker=_entity_tracker,
-                reference_resolver=_reference_resolver,
-                executive_layer=_executive_layer,
-                brain_dispatcher=_brain_dispatcher,
-                response_processor=_response_processor,
-                adaptive_cloud_brain=_adaptive_cloud_brain,
-                self_info_engine=_self_info_engine,
-                directory_session=_directory_session,
-                directory_control=_directory_control,
-                preprocessor_brain=_preprocessor_brain,
-                quips_result=quips_result,
-                request_unit=request_unit,
-                working_memory=working_memory,
-                semantic_reasoner=_semantic_interpretation_fallback,
-                action_plan=action_plan,
+            session_context_facts, clarification = _session_project_reference_context(
+                request_unit.text, working_memory,
             )
+            if clarification:
+                response = "Jarwis: " + clarification
+                print(response)
+                answer_text = response.removeprefix("Jarwis: ")
+                working_memory.update_working_memory(
+                    original_input, answer_text, "session_memory",
+                )
+                _conversation_manager.add_turn("user", original_input)
+                _conversation_manager.add_turn("assistant", answer_text)
+                continue
+            response = _session_project_explanation_response(
+                session_context_facts, working_memory,
+            )
+            if response is None:
+                action_plan.update_step(f"step-{request_unit.index + 1}", status="READY")
+                # QUIPS preserves the legacy intent for single requests; ANVIL
+                # validates its structure before handing it to existing routing.
+                brain_input = user_input
+
+                if (
+                    intent == "unknown"
+                    and request_unit.intent not in {
+                        "COMPARISON", "CONVERSATION_MEMORY_QUERY", "EXPLANATION_STYLE",
+                    }
+                    and request_unit.category in {
+                    RequestCategory.EXPLANATION,
+                    RequestCategory.CONVERSATION,
+                    }
+                ):
+                    resolved_input = resolve_followup(user_input, working_memory)
+                    if resolved_input == user_input:
+                        resolved_input = working_memory.resolve_thread_reference(user_input)
+
+                    if resolved_input != user_input:
+                        brain_input = resolved_input
+                        intent = detect_intent(brain_input)
+                        working_memory.add_fact(
+                            "follow_up_depth",
+                            working_memory.get_fact("follow_up_depth", 0) + 1
+                        )
+                        log_event("topic_continuation_detected", {
+                            "original_input": original_input,
+                            "resolved_input": brain_input,
+                            "topic": working_memory.get_topic()
+                        })
+
+                cognitive_payload = None
+                if (
+                    intent not in {"shutdown", "greeting"}
+                    and request_unit.intent != "CURRENT_INFORMATION"
+                    and (
+                        request_unit.routing_decision == RoutingDecision.LLM_FALLBACK
+                        or request_unit.intent == "EXPLAIN_FILE"
+                        or intent in {"recall", "unknown"}
+                    )
+                ):
+                    cognitive_mode = (
+                        "ACTION"
+                        if request_unit.category == RequestCategory.FILE_OPERATION
+                        or request_unit.is_target_request
+                        or (
+                            request_unit.category == RequestCategory.WORKSPACE_QUERY
+                            and request_unit.intent == "WORKSPACE_SET"
+                        )
+                        else "QUERY"
+                    )
+                    cognitive_payload = _cognitive_engine.process_turn(
+                        brain_input,
+                        working_memory.build_context(),
+                        intent_analysis={
+                            "mode": cognitive_mode,
+                            "requires_simulation": False,
+                            "confidence": 1.0,
+                            "reason": "Mode supplied by validated QUIPS/ANVIL routing.",
+                        },
+                    )
+
+                response = process_input(
+                    brain_input, memory, tasks, intent,
+                    introspection_engine=_introspection_engine,
+                    conversation_manager=_conversation_manager,
+                    entity_tracker=_entity_tracker,
+                    reference_resolver=_reference_resolver,
+                    executive_layer=_executive_layer,
+                    brain_dispatcher=_brain_dispatcher,
+                    response_processor=_response_processor,
+                    adaptive_cloud_brain=_adaptive_cloud_brain,
+                    self_info_engine=_self_info_engine,
+                    directory_session=_directory_session,
+                    directory_control=_directory_control,
+                    preprocessor_brain=_preprocessor_brain,
+                    quips_result=quips_result,
+                    request_unit=request_unit,
+                    working_memory=working_memory,
+                    semantic_reasoner=_semantic_interpretation_fallback,
+                    action_plan=action_plan,
+                    session_context_facts=session_context_facts,
+                    cognitive_payload=cognitive_payload,
+                )
             if not quips_result.is_compound:
                 action_event = (
                     working_memory.get_action_for_request(request_unit)

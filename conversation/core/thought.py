@@ -159,6 +159,7 @@ class Thought:
         self.missing_information: List[str] = []
         self.detected_entities: List[Dict[str, Any]] = []
         self.request_understanding: Optional[RequestUnderstanding] = None
+        self.semantic_interpretation: Optional[Dict[str, Any]] = None
         self.resolved_entity: Optional[ResolvedEntity] = None
         self.is_complete: bool = True
         self.semantic_reasoning_required: bool = False
@@ -295,6 +296,7 @@ class Thought:
                 self.request_understanding.to_dict()
                 if self.request_understanding is not None else None
             ),
+            "semantic_interpretation": deepcopy(self.semantic_interpretation),
             "resolved_entity": (
                 self.resolved_entity.to_dict()
                 if self.resolved_entity is not None else None

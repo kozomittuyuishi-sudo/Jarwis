@@ -262,6 +262,11 @@ class ParsedCommand:
 # the actual filesystem name). NEVER applied to extracted `content`.
 _TRAILING_PUNCT = ".,!?;:\"')]}\u2019\u201d"
 _LEADING_PUNCT = "\"'(\u2018\u201c"
+_PREPROCESSOR_FIDELITY_STATUS_RE = re.compile(
+    r"\b(?:all|every)\b.*\bpreprocessor(?:\s+brain)?\s+fidelit(?:y|ies)\b"
+    r".*\b(?:working|functional)\b",
+    re.IGNORECASE,
+)
 
 
 def _strip_target_punct(value: str) -> str:
@@ -725,6 +730,8 @@ class RequestClassifier:
         r"\btell me about yourself\b",
         r"\bwhat are your limitations\b",
         r"\bdo you support\b",
+        r"\b(?:all|every)\b.*\bpreprocessor(?:\s+brain)?\s+fidelit(?:y|ies)\b"
+        r".*\b(?:working|functional)\b",
     ]]
 
     # Verb-anchored / structural patterns for directory intents — checked
@@ -737,7 +744,8 @@ class RequestClassifier:
         r"\bwhat directory\b|\bwhat workspace\b|\bworking in\b|\bwhere am i\b|\bwhere are you\b",
         r"\bset\s+(?:the\s+)?workspace\s+to\b|\bswitch\s+workspace(?:s)?\s+to\b|\bswitch to\b|"
         r"\bchange (?:the )?(?:directory|workspace) to\b|^\s*cd\s|\bwork\s+in\b|"
-        r"\bmake\b.*\bmy\s+workspace\b",
+        r"\bmake\b.*\bmy\s+workspace\b|"
+        r"^\s*set\s+.+?\s+as\s+(?:the\s+)?current\s+workspace\b",
         r"\buse\s+(?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|~[\\/]|/)",
         # --- NAVIGATE patterns (Phase 2) ---
         # "go to", "navigate to", "move into", "move to", "open" as navigation
@@ -830,6 +838,10 @@ class IntentDetector:
             r"^\s*tell\s+me\s+about\b.*\b(?:\.[a-z0-9]{1,8}|folder|directory|file)\b",
             re.IGNORECASE,
         ), Intent.INSPECT),
+        (re.compile(
+            r"^\s*set\s+.+?\s+as\s+(?:the\s+)?current\s+workspace\b",
+            re.IGNORECASE,
+        ), Intent.SWITCH_DIRECTORY),
 
         # 1. Unambiguous "list contents" phrasing always wins first —
         #    this must be narrow (verb + files/contents/everything, or an
@@ -1231,6 +1243,10 @@ class CommandParser:
     # prefix-stripping approach used elsewhere can't extract it.
     _SWITCH_PATTERNS: Tuple[re.Pattern, ...] = (
         re.compile(r"\bmake\s+(?P<path>.+?)\s+my\s+workspace\b", re.IGNORECASE),
+        re.compile(
+            r"^\s*set\s+(?P<path>.+?)\s+as\s+(?:the\s+)?current\s+workspace\b",
+            re.IGNORECASE,
+        ),
         re.compile(
             r"\b(?:set\s+(?:the\s+)?workspace\s+to|switch\s+workspace(?:s)?\s+to|"
             r"switch\s+to|change\s+(?:the\s+)?(?:directory|workspace)\s+to|"
@@ -2106,11 +2122,23 @@ class PreprocessorBrain:
             intent=intent,
             operation=intent,
             target=None,
-            result=self.self_info.answer(intent),
+            result=self._answer_self_info(intent, original_text),
             confidence=1.0,
             requires_llm=False,
             metadata={"source": "QUIPS", "request": str(original_text)},
         )
+
+    def _answer_self_info(self, intent: str, text: str) -> str:
+        answer = self.self_info.answer(intent)
+        if (
+            intent == Intent.GET_CAPABILITIES
+            and _PREPROCESSOR_FIDELITY_STATUS_RE.search(str(text))
+        ):
+            return (
+                "Capability availability does not verify every Preprocessor Brain "
+                "fidelity end-to-end. " + answer
+            )
+        return answer
 
     # ------------------------------------------------------------------
     # Internal
@@ -2149,7 +2177,7 @@ class PreprocessorBrain:
 
     def _handle_self_info(self, text: str, classification: ClassificationResult) -> PreprocessorResult:
         intent_result = self.self_info.detect_intent(text.lower())
-        answer = self.self_info.answer(intent_result.intent)
+        answer = self._answer_self_info(intent_result.intent, text)
         return PreprocessorResult(
             success=True, domain=Domain.SELF_INFO, intent=intent_result.intent,
             operation=intent_result.intent, result=answer,

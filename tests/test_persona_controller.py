@@ -171,7 +171,7 @@ def test_recent_session_turns_are_included_in_brain_generation_prompt(monkeypatc
     manager.add_turn("user", "That response was truncated mid-sentence.")
     received = []
     monkeypatch.setattr(
-        Ag, "ask_brain",
+        Ag, "ask_local",
         lambda prompt: received.append(prompt) or "I can continue from that point.",
     )
 
