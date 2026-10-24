@@ -253,6 +253,20 @@ def test_preprocessor_classifier_and_intent_follow_quips():
     assert IntentDetector().detect(query).intent == Intent.CREATE_FILE
 
 
+def test_parsed_command_serializes_completion_diagnostics():
+    from preprocessor_brain import Domain, Intent, ParsedCommand
+
+    command = ParsedCommand(
+        domain=Domain.DIRECTORY,
+        intent=Intent.CREATE_FILE,
+        complete=False,
+        missing_fields=["target", "content"],
+    )
+
+    assert command.to_dict()["complete"] is False
+    assert command.to_dict()["missing_fields"] == ["target", "content"]
+
+
 def test_preprocessor_process_reuses_one_quips_analysis(monkeypatch):
     import quips
 

@@ -250,6 +250,8 @@ class ParsedCommand:
             "destination": self.destination,
             "content": self.content,
             "args": self.args,
+            "complete": self.complete,
+            "missing_fields": list(self.missing_fields),
         }
 
 
