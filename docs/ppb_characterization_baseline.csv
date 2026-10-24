@@ -1,0 +1,70 @@
+phrase,ppb_domain,ppb_intent,quips_category,quips_intent,quips_route_intent,legacy_intent
+create a file called delete.txt,DIRECTORY,DELETE,FILE_OPERATION,CREATE_FILE,dc_create_file,dc_create_file
+create file a.txt and write: delete the old logs,DIRECTORY,DELETE,FILE_OPERATION,CREATE_FILE,dc_create_file,dc_create_file
+create a file x.txt in this folder,DIRECTORY,LIST_DIRECTORY,FILE_OPERATION,CREATE_FOLDER,dc_create_file,dc_create_file
+create a file x.txt in the active workspace,DIRECTORY,CURRENT_DIRECTORY,FILE_OPERATION,CREATE_FILE,dc_create_file,dc_create_file
+can you create a file called x.txt,SELF_INFO,CREATE_FILE,FILE_OPERATION,CREATE_FILE,self_info,self_info
+Create a summary of node.js,GENERAL_LLM,UNKNOWN,FILE_OPERATION,CREATE_FILE,unknown,unknown
+write an essay about the file system,DIRECTORY,WRITE_FILE,FILE_OPERATION,WRITE_FILE,unknown,unknown
+How does project management work?,GENERAL_LLM,UNKNOWN,PROJECT,PROJECT,unknown,unknown
+Explain the second project,GENERAL_LLM,UNKNOWN,PROJECT,PROJECT,unknown,unknown
+"Explain what ""this session"" means",GENERAL_LLM,UNKNOWN,GENERAL,GENERAL_REASONING,unknown,unknown
+who are you,GENERAL_LLM,UNKNOWN,SELF_INFO,IDENTITY,self_info,self_info
+what can you do,SELF_INFO,UNKNOWN,SELF_INFO,CAPABILITIES,self_info,self_info
+what are your limitations,SELF_INFO,UNKNOWN,SELF_INFO,LIMITATIONS,self_info,self_info
+how do you work internally,GENERAL_LLM,UNKNOWN,SELF_INFO,ARCHITECTURE,self_info,self_info
+what systems do you have,SELF_INFO,UNKNOWN,SELF_INFO,ARCHITECTURE,self_info,self_info
+what brains are available,SELF_INFO,UNKNOWN,SELF_INFO,BRAINS,self_info,self_info
+hello,UNKNOWN,UNKNOWN,GENERAL,GENERAL_REASONING,greeting,greeting
+hey Jarwis,GENERAL_LLM,UNKNOWN,GENERAL,GENERAL_REASONING,greeting,greeting
+good morning,GENERAL_LLM,UNKNOWN,GENERAL,GENERAL_REASONING,unknown,unknown
+thanks,UNKNOWN,UNKNOWN,GENERAL,GENERAL_REASONING,unknown,unknown
+goodbye,UNKNOWN,UNKNOWN,GENERAL,GENERAL_REASONING,unknown,unknown
+What is the speed of light?,GENERAL_LLM,UNKNOWN,GENERAL,GENERAL_REASONING,recall,recall
+Explain photosynthesis,GENERAL_LLM,UNKNOWN,GENERAL,GENERAL_REASONING,unknown,unknown
+Summarize this article,GENERAL_LLM,UNKNOWN,GENERAL,GENERAL_REASONING,unknown,unknown
+Compare Python and Java,GENERAL_LLM,UNKNOWN,GENERAL,COMPARISON,unknown,unknown
+Tell me a joke,GENERAL_LLM,UNKNOWN,GENERAL,GENERAL_REASONING,unknown,unknown
+What is project management?,GENERAL_LLM,UNKNOWN,PROJECT,PROJECT,recall,recall
+How does a file system work?,DIRECTORY,UNKNOWN,GENERAL,GENERAL_REASONING,unknown,unknown
+Write a short story about a robot,DIRECTORY,WRITE_FILE,GENERAL,GENERAL_REASONING,unknown,unknown
+Create a folder called reports,DIRECTORY,CREATE_FOLDER,FILE_OPERATION,CREATE_FOLDER,dc_create_directory,dc_create_directory
+make directory archive,DIRECTORY,CREATE_FOLDER,FILE_OPERATION,CREATE_FOLDER,unknown,unknown
+create file notes.txt,DIRECTORY,CREATE_FILE,FILE_OPERATION,CREATE_FILE,dc_create_file,dc_create_file
+write hello into notes.txt,DIRECTORY,WRITE_FILE,FILE_OPERATION,WRITE_FILE,unknown,unknown
+append a line to the file,DIRECTORY,APPEND_FILE,GENERAL,GENERAL_REASONING,unknown,unknown
+delete notes.txt,DIRECTORY,DELETE,FILE_OPERATION,DELETE_TARGET,unknown,unknown
+remove the old backup,DIRECTORY,DELETE,GENERAL,GENERAL_REASONING,unknown,unknown
+rename a.txt to b.txt,DIRECTORY,RENAME,FILE_OPERATION,RENAME_TARGET,dc_rename,dc_rename
+copy a.txt to backup,DIRECTORY,COPY,FILE_OPERATION,COPY_TARGET,dc_copy,dc_copy
+move a.txt to archive,DIRECTORY,MOVE,FILE_OPERATION,MOVE_TARGET,dc_move,dc_move
+list files,DIRECTORY,LIST_DIRECTORY,FILE_OPERATION,LIST_DIRECTORY,dc_list_directory,dc_list_directory
+show the current directory,DIRECTORY,CURRENT_DIRECTORY,GENERAL,GENERAL_REASONING,unknown,unknown
+what is my active workspace,DIRECTORY,CURRENT_DIRECTORY,WORKSPACE_QUERY,WORKSPACE_QUERY,recall,recall
+where am I?,DIRECTORY,CURRENT_DIRECTORY,WORKSPACE_QUERY,WORKSPACE_QUERY,dc_show_directory,dc_show_directory
+set workspace to D:/Projects,DIRECTORY,SWITCH_DIRECTORY,WORKSPACE_QUERY,WORKSPACE_SET,dc_set_directory,dc_set_directory
+go to the parent folder,DIRECTORY,NAVIGATE,FILE_OPERATION,NAVIGATE_DIRECTORY,unknown,unknown
+navigate to reports,DIRECTORY,NAVIGATE,FILE_OPERATION,NAVIGATE_DIRECTORY,unknown,unknown
+inspect this directory,DIRECTORY,INSPECT,FILE_OPERATION,INSPECT,unknown,unknown
+read the file README.md,DIRECTORY,READ_FILE,FILE_OPERATION,READ_FILE,read_directory,read_directory
+search for config files,DIRECTORY,SEARCH,GENERAL,GENERAL_REASONING,recall,recall
+show information about package.json,DIRECTORY,INSPECT,FILE_OPERATION,INSPECT,unknown,unknown
+open the downloads folder,DIRECTORY,LIST_DIRECTORY,FILE_OPERATION,NAVIGATE_DIRECTORY,unknown,unknown
+create a file x.txt then write hello,DIRECTORY,CREATE_FILE,FILE_OPERATION,CREATE_FILE,dc_create_file,dc_create_file
+create folder temp and create file a.txt,DIRECTORY,CREATE_FOLDER,FILE_OPERATION,CREATE_FOLDER,dc_create_directory,dc_create_directory
+write a report and save it as report.txt,DIRECTORY,WRITE_FILE,FILE_OPERATION,WRITE_FILE,unknown,unknown
+please create a file called x.txt,DIRECTORY,CREATE_FILE,FILE_OPERATION,CREATE_FILE,unknown,unknown
+could you make a folder called drafts,DIRECTORY,CREATE_FOLDER,FILE_OPERATION,CREATE_FOLDER,self_info,self_info
+can you delete the file old.txt,SELF_INFO,DELETE,FILE_OPERATION,DELETE_TARGET,self_info,self_info
+I need a summary of Node.js,GENERAL_LLM,UNKNOWN,GENERAL,GENERAL_REASONING,unknown,unknown
+Explain the second project more simply,GENERAL_LLM,UNKNOWN,PROJECT,PROJECT,unknown,unknown
+what did we discuss this session?,GENERAL_LLM,UNKNOWN,CONVERSATION,CONVERSATION_MEMORY_QUERY,unknown,unknown
+"Create a file called ""delete then and also.txt""",DIRECTORY,DELETE,FILE_OPERATION,CREATE_FILE,dc_create_file,dc_create_file
+Tell me about this folder,DIRECTORY,INSPECT,GENERAL,GENERAL_REASONING,unknown,unknown
+find file invoice.pdf,DIRECTORY,SEARCH,FILE_OPERATION,SEARCH_FILES,recall,recall
+cd ..,DIRECTORY,SWITCH_DIRECTORY,GENERAL,GENERAL_REASONING,unknown,unknown
+mkdir test,DIRECTORY,CREATE_FOLDER,GENERAL,GENERAL_REASONING,dc_create_directory,dc_create_directory
+open file data.csv,DIRECTORY,READ_FILE,FILE_OPERATION,OPEN_TARGET,dc_read_file,dc_read_file
+Can you help me plan a project?,GENERAL_LLM,UNKNOWN,PROJECT,PROJECT,self_info,self_info
+What is Jarwis architecture?,GENERAL_LLM,UNKNOWN,SELF_INFO,ARCHITECTURE,recall,recall
+how are you built?,SELF_INFO,UNKNOWN,SELF_INFO,ARCHITECTURE,self_info,self_info
