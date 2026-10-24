@@ -800,12 +800,7 @@ def _session_project_reference_context(
 ) -> tuple[dict[str, str], Optional[str]]:
     """Resolve ordinal project references only when Working Memory has evidence."""
     lowered = str(user_input or "").casefold()
-    if not re.search(
-        r"\b(?:explain|describe|summarize)\b.*\b(?:simpler|simple|plain|"
-        r"easier)\b|\b(?:simpler|simple|plain|easier)\b.*\b"
-        r"(?:explain|describe|summarize)\b",
-        lowered,
-    ):
+    if not re.search(r"\b(?:explain|describe|summarize)\b", lowered):
         return {}, None
     ordinals = {
         "first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2,

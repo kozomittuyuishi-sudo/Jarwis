@@ -220,6 +220,14 @@ def test_ordinal_project_reference_uses_second_subject_from_working_memory():
     memory.remember_session_facts(_facts())
 
     facts, clarification = Ag._session_project_reference_context(
+        "Explain the second project.",
+        memory,
+    )
+    assert clarification is None
+    assert "2 project Project Borealis" in facts
+    assert "JavaScript" in next(iter(facts.values()))
+
+    facts, clarification = Ag._session_project_reference_context(
         "Explain the second project in simpler words.",
         memory,
     )
@@ -368,6 +376,7 @@ def test_active_cli_routes_session_facts_locally_and_resolves_second_project(
         "information, not a permanent personal fact.",
         "What was the codename of the experimental project I told you about earlier?",
         "What session-only facts have I given you about Project Nebula?",
+        "Explain the second project.",
         "Explain the second project in simpler words.",
         "Compare the programming languages of Project Atlas and Project Orion "
         "using only the information I gave you.",
