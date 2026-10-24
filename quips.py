@@ -243,6 +243,11 @@ _CONTEXTUAL_FILE_ACTION_RE = re.compile(
     r"the\s+thing\s+i\s+(?:created|made)\s+earlier)\b",
     re.IGNORECASE,
 )
+_CONTENT_LITERAL_MARKER_RE = re.compile(
+    r"\b(?:(?:and\s+)?(?:write|add|append)|with\s+(?:the\s+)?content(?:s)?|"
+    r"content(?:s)?)\s*:\s*",
+    re.IGNORECASE,
+)
 _WRITE_FILE_RE = re.compile(
     r"""^\s*write\s+(?:"[^"]*"|'[^']*')\s+(?:into|to|in)\s+.+$""",
     re.IGNORECASE,
@@ -418,6 +423,9 @@ def _split_independent_requests(text: str) -> List[Tuple[str, str]]:
     prefix = text[:address.end()] if address else ""
     body = text[address.end():] if address else text
     masked = _mask_quoted_text(body)
+    content_marker = _CONTENT_LITERAL_MARKER_RE.search(masked)
+    if content_marker:
+        masked = masked[:content_marker.start()] + " " * (len(masked) - content_marker.start())
     boundary = re.compile(
         r"\s*,\s*(?:and\s+)?|\s+(?:and|also|then)\s+|"
         r"(?<=[.!?])\s+(?=(?:inside|within|after|before)\b)",
@@ -547,7 +555,7 @@ def _classify_unit(
     )
     understanding = _build_understanding(
         extraction_text, category, intent, target_reference,
-        destination_reference,
+        destination_reference, content_source=text,
     )
     segment = original_segment if original_segment is not None else text
     requires_dependency = (
@@ -837,6 +845,9 @@ def _strip_operation_prefix(text: str) -> str:
 
 
 def _extract_target_text(text: str) -> str:
+    content_marker = _CONTENT_LITERAL_MARKER_RE.search(text)
+    if content_marker:
+        text = text[:content_marker.start()].rstrip()
     clean = text.strip().strip('"\'')
     explicit_list = _EXPLICIT_LIST_CONTENTS_RE.match(text)
     if explicit_list:
@@ -922,6 +933,7 @@ def _build_understanding(
     intent: str,
     target_reference: Optional[TargetReference],
     destination_reference: Optional[TargetReference],
+    content_source: Optional[str] = None,
 ) -> RequestUnderstanding:
     target = target_reference.original_target if target_reference else None
     target_type = target_reference.target_type if target_reference else TargetType.UNKNOWN
@@ -943,6 +955,10 @@ def _build_understanding(
     )
     if write_match:
         content = write_match.group(1) if write_match.group(1) is not None else write_match.group(2)
+    else:
+        literal_content = _CONTENT_LITERAL_MARKER_RE.search(content_source or text)
+        if literal_content:
+            content = (content_source or text)[literal_content.end():]
 
     if category == RequestCategory.SELF_INFO:
         domain, outcome = "SELF_INFO", DesiredOutcome.SELF_INFORMATION

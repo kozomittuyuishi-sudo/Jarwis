@@ -109,6 +109,18 @@ def test_quoted_connector_words_are_preserved_as_literal_content():
     assert result.requests[2].depends_on == (1,)
 
 
+def test_unquoted_content_connectors_are_not_split_into_requests():
+    query = "create file a.txt and write: delete the old logs and then keep notes also unchanged."
+    result = analyze_request(query, _legacy_intent)
+
+    assert result.request_count == 1
+    assert result.requests[0].intent == "CREATE_FILE"
+    assert result.requests[0].target_reference.original_target == "a.txt"
+    assert result.requests[0].understanding.content == (
+        "delete the old logs and then keep notes also unchanged."
+    )
+
+
 def test_several_independent_action_phrases_remain_distinct():
     result = analyze_request(
         "Create alpha.txt, create beta.txt, and list the current directory.",

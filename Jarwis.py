@@ -3311,15 +3311,28 @@ def _execute_understood_filesystem_request(
 
         if outcome in {DesiredOutcome.CREATE_FILE, DesiredOutcome.CREATE_DIRECTORY}:
             if outcome == DesiredOutcome.CREATE_FILE:
-                created = control.create_file(resolved.resolved_path)
+                requested_content = interpretation.content
+                created = control.create_file(
+                    resolved.resolved_path,
+                    requested_content if requested_content is not None else "",
+                )
                 target_type = TargetType.FILE
             else:
+                requested_content = None
                 created = control.create_directory(resolved.resolved_path)
                 target_type = TargetType.DIRECTORY
             control.verify_operation(created, must_exist=True)
             exists = created.is_file() if target_type == TargetType.FILE else created.is_dir()
             if not exists:
                 raise DirectoryControlError(f"Verification failed: created target is missing: {created}")
+            actual_content = (
+                control.read_file(str(created))
+                if requested_content is not None else None
+            )
+            if requested_content is not None and actual_content != requested_content:
+                raise VerificationError(
+                    "Verification failed: created file contents did not match the request."
+                )
             size_bytes = created.stat().st_size if target_type == TargetType.FILE else None
             update_action(
                 action="CREATE",
@@ -3328,9 +3341,21 @@ def _execute_understood_filesystem_request(
                 target_type=target_type,
                 resolved_target=str(created),
                 resolved_path=str(created),
-                actual_result={"path": str(created), "size_bytes": size_bytes},
+                actual_result={
+                    "path": str(created),
+                    "size_bytes": size_bytes,
+                    **({"contents": actual_content} if actual_content is not None else {}),
+                },
                 verification_status="VERIFIED",
-                verification_evidence={"exists": exists, "size_bytes": size_bytes},
+                verification_evidence={
+                    "exists": exists,
+                    "size_bytes": size_bytes,
+                    **({
+                        "expected_content": requested_content,
+                        "actual_content": actual_content,
+                        "content_matches": True,
+                    } if requested_content is not None else {}),
+                },
                 status="SUCCESS",
             )
             label = "File" if target_type == TargetType.FILE else "Folder"

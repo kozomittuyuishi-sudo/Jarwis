@@ -114,6 +114,23 @@ def test_missing_target_is_not_sent_to_filesystem_executor(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_unquoted_create_content_is_written_verbatim_and_verified(tmp_path):
+    control = DirectoryControl()
+    control.set_directory(str(tmp_path))
+    memory = WorkingMemory()
+    query = "create file a.txt and write: delete the old logs and then keep notes also unchanged."
+
+    response = _process(query, control, memory)
+
+    assert "File created: a.txt" in response
+    assert (tmp_path / "a.txt").read_text(encoding="utf-8") == (
+        "delete the old logs and then keep notes also unchanged."
+    )
+    assert memory.get_action_events()[-1]["actual_result"]["contents"] == (
+        "delete the old logs and then keep notes also unchanged."
+    )
+
+
 def test_unresolved_context_reference_requests_clarification(tmp_path):
     control = DirectoryControl()
     control.set_directory(str(tmp_path))
