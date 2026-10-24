@@ -132,6 +132,18 @@ def test_document_generation_about_file_topics_is_not_file_execution():
         assert unit.routing_decision == RoutingDecision.LLM_FALLBACK
 
 
+def test_create_file_location_phrases_keep_the_file_target():
+    for query in (
+        "create a file x.txt in this folder",
+        "create a file x.txt in the active workspace",
+    ):
+        unit = analyze_request(query, _legacy_intent).requests[0]
+        assert unit.intent == "CREATE_FILE"
+        assert unit.target_reference.original_target == "x.txt"
+        assert unit.target_reference.target_type == "FILE"
+        assert unit.target_reference.resolution_mode == "WORKSPACE_RELATIVE"
+
+
 def test_several_independent_action_phrases_remain_distinct():
     result = analyze_request(
         "Create alpha.txt, create beta.txt, and list the current directory.",

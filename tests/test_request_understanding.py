@@ -131,6 +131,23 @@ def test_unquoted_create_content_is_written_verbatim_and_verified(tmp_path):
     )
 
 
+@pytest.mark.parametrize(
+    "query",
+    (
+        "create a file x.txt in this folder",
+        "create a file x.txt in the active workspace",
+    ),
+)
+def test_create_file_location_phrase_uses_active_workspace(tmp_path, query):
+    control = DirectoryControl()
+    control.set_directory(str(tmp_path))
+
+    response = _process(query, control, WorkingMemory())
+
+    assert "File created: x.txt" in response
+    assert (tmp_path / "x.txt").is_file()
+
+
 def test_unresolved_context_reference_requests_clarification(tmp_path):
     control = DirectoryControl()
     control.set_directory(str(tmp_path))

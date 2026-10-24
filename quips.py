@@ -693,7 +693,10 @@ def _classify_broad_category(text: str) -> tuple[str, str, str]:
         or _EXPLAIN_FILE_RE.search(text)
         or _CONTEXTUAL_FILE_ACTION_RE.search(text)
     ):
-        if re.search(r"\b(?:create|make)\b.*\b(?:folder|directory)\b", text):
+        if re.search(
+            r"\b(?:create|make)\s+(?:a\s+)?(?:new\s+)?(?:folder|directory)\b",
+            text,
+        ):
             return RequestCategory.FILE_OPERATION, "CREATE_FOLDER", RoutingDecision.LEGACY_INTENT_ROUTER
         if _SEARCH_FILES_RE.search(text):
             return RequestCategory.FILE_OPERATION, "SEARCH_FILES", RoutingDecision.LEGACY_INTENT_ROUTER
@@ -749,6 +752,13 @@ def _classify_broad_category(text: str) -> tuple[str, str, str]:
 
 def _extract_context_references(text: str) -> Tuple[str, ...]:
     """Preserve reference words for the conversation layer; never resolve them."""
+    reference_text = re.sub(
+        r"\bin\s+(?:(?:the\s+)?(?:active|current)\s+workspace|"
+        r"this\s+(?:folder|directory))\b",
+        " ",
+        text,
+        flags=re.IGNORECASE,
+    )
     descriptors = (
         r"the\s+(?:file|folder|directory|thing|object)\s+i\s+"
         r"(?:just\s+)?(?:created|made|opened|read|changed)(?:\s+earlier)?",
@@ -758,11 +768,13 @@ def _extract_context_references(text: str) -> Tuple[str, ...]:
     found = [
         match.group(0)
         for pattern in descriptors
-        for match in re.finditer(pattern, text, re.IGNORECASE)
+        for match in re.finditer(pattern, reference_text, re.IGNORECASE)
     ]
     found.extend(
         match.group(0)
-        for match in re.finditer(r"\b(?:it|this|that|these|those)\b", text)
+        for match in re.finditer(
+            r"\b(?:it|this|that|these|those)\b", reference_text, re.IGNORECASE,
+        )
     )
     return tuple(found)
 
@@ -899,7 +911,15 @@ def _extract_target_text(text: str) -> str:
         r"^\s*(?:tell\s+me\s+what(?:'s|\s+is)\s+inside|what(?:'s|\s+is)\s+inside)\s+",
         "", clean, flags=re.IGNORECASE,
     )
-    scope_match = re.search(r"\s+in\s+([A-Za-z0-9_.\-/\\]+)\s*$", clean, re.IGNORECASE)
+    workspace_location = re.search(
+        r"\s+in\s+(?:(?:the\s+)?(?:active|current)\s+workspace|"
+        r"this\s+(?:folder|directory))\s*$",
+        clean,
+        re.IGNORECASE,
+    )
+    scope_match = workspace_location or re.search(
+        r"\s+in\s+([A-Za-z0-9_.\-/\\]+)\s*$", clean, re.IGNORECASE,
+    )
     if scope_match:
         clean = clean[:scope_match.start()].rstrip()
     if not clean:
@@ -1117,11 +1137,18 @@ def _detect_resolution_mode(target: str, scope: Optional[str], text: str) -> str
         re.IGNORECASE,
     ):
         return ResolutionMode.CONTEXT_REFERENCE
+    reference_text = re.sub(
+        r"\bin\s+(?:(?:the\s+)?(?:active|current)\s+workspace|"
+        r"this\s+(?:folder|directory))\b",
+        " ",
+        text,
+        flags=re.IGNORECASE,
+    )
     if re.search(
         r"\b(?:that|this|it|the\s+(?:file|folder|directory|thing|object)\s+i\s+"
         r"(?:just\s+)?(?:created|made|opened|read|changed)(?:\s+earlier)?|"
         r"the\s+(?:older|newer|first|second|previous|last)\s+(?:file|folder|directory))\b",
-        text, re.IGNORECASE,
+        reference_text, re.IGNORECASE,
     ):
         return ResolutionMode.CONTEXT_REFERENCE
     return ResolutionMode.WORKSPACE_RELATIVE
