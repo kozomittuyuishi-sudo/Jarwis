@@ -3,7 +3,7 @@ import re
 from dataclasses import replace
 from pathlib import Path
 
-from typing import Optional
+from typing import Any, Optional
 
 from cognition.cognitive_engine import CognitiveEngine
 from cognition.executive import (

@@ -633,7 +633,9 @@ DEFAULT_BRAIN_INFO: Dict[str, Any] = {
 }
 
 DEFAULT_ARCHITECTURE_INFO: str = (
-    "The main CLI first analyzes each request with QUIPS and validates its action "
+    "The Preprocessor Brain is a deterministic offline processing layer for "
+    "self-information and selected search requests. The main CLI first analyzes "
+    "each request with QUIPS and validates its action "
     "plan with ANVIL (ExecutiveLayer). Filesystem operations run through the "
     "existing DirectoryControl. The Preprocessor Brain answers deterministic "
     "self-information requests and handles selected search requests; the CLI "
@@ -2274,7 +2276,7 @@ class PreprocessorBrain:
 
         # Validate paths before handing a command to the filesystem executor.
         # Search patterns and workspace changes have their own resolution rules.
-        if cmd.intent not in {Intent.CURRENT_DIRECTORY, Intent.SWITCH_DIRECTORY, Intent.SEARCH}:
+        if cmd.intent not in {Intent.CURRENT_DIRECTORY, Intent.SWITCH_DIRECTORY, Intent.SEARCH, Intent.NAVIGATE}:
             from target_resolution_models import ActionHint, TargetReference, TargetType
             from target_resolver import ResolutionStatus, TargetResolver
 
@@ -2293,6 +2295,8 @@ class PreprocessorBrain:
                     },
                 )
 
+            if target == ACTIVE_WORKSPACE:
+                target = "."
             target_type = (
                 TargetType.DIRECTORY
                 if cmd.intent in {Intent.CREATE_FOLDER, Intent.LIST_DIRECTORY, Intent.NAVIGATE}

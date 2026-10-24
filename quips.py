@@ -202,7 +202,7 @@ _WORKSPACE_LIST_RE = re.compile(
     re.IGNORECASE,
 )
 _NAVIGATE_TARGET_RE = re.compile(
-    r"^\s*(?:(?:go|navigate)\s+to|move\s+into)\b|"
+    r"^\s*(?:(?:go|navigate)\s+to|move\s+into|go\s+(?:up|back)|move\s+to\s+(?:parent|\.\.?))\b|"
     r"^\s*open\b.*\s+(?:folder|directory)\b[.!?]*\s*$",
     re.IGNORECASE,
 )
@@ -347,8 +347,10 @@ _WORKSPACE_SET_RE = re.compile(
     re.IGNORECASE,
 )
 _WORKSPACE_QUERY_RE = re.compile(
-    r"\b(?:current|active|my)\s+workspace\b|\bwhere am i\b|\bwhat workspace\b|"
-    r"\bwhat\s+folder\s+am\s+i\s+in\b|\bwhat\s+(?:directory|folder)\s+are\s+we\s+in\b|"
+    r"\b(?:current|active|my)\s+(?:workspace|directory|folder)\b|"
+    r"\bmy\s+current\s+(?:directory|folder)\b|\bwhere am i\b|\bwhat workspace\b|"
+    r"\bwhat\s+folder\s+am\s+i\s+in\b|\bwhat\s+(?:directory|folder)\s+(?:am\s+i|are\s+we)\s+in\b|"
+    r"\bwhat\s+is\s+the\s+current\s+directory\b|"
     r"\bworking in\b|\bwhere are you\b",
     re.IGNORECASE,
 )
@@ -609,6 +611,10 @@ def _classify_broad_category(text: str) -> tuple[str, str, str]:
     """
     if _TEXT_GENERATION_RE.search(text):
         return RequestCategory.GENERAL, "GENERAL_REASONING", RoutingDecision.LLM_FALLBACK
+    if re.search(r"\b(?:inspect|tell\s+me\s+about|describe)\b.*\b(?:directory|folder|workspace)\b|\binspect\s+\.\b", text, re.I):
+        return RequestCategory.FILE_OPERATION, "INSPECT", RoutingDecision.LEGACY_INTENT_ROUTER
+    if re.match(r"^\s*read\s+[A-Za-z0-9_-]+\s*[?.!]*$", text, re.I):
+        return RequestCategory.FILE_OPERATION, "READ_FILE", RoutingDecision.LEGACY_INTENT_ROUTER
 
     has_explicit_file_operation = bool(
         _FILE_OPERATION_RE.search(text)
@@ -870,6 +876,10 @@ def _extract_target_text(text: str) -> str:
     if content_marker:
         text = text[:content_marker.start()].rstrip()
     clean = text.strip().strip('"\'')
+    if re.match(r"^\s*(?:go\s+(?:up|back)|move\s+to\s+parent)\b", text, re.I):
+        return ".."
+    if re.match(r"^\s*inspect\s+(?:\.|here|(?:the\s+)?(?:current|active)\s+workspace|this\s+(?:directory|folder))\s*[?.!]*$", text, re.I):
+        return "."
     explicit_list = _EXPLICIT_LIST_CONTENTS_RE.match(text)
     if explicit_list:
         return explicit_list.group("target").strip().strip('"\'')
