@@ -247,10 +247,17 @@ def test_preprocessor_fidelity_status_question_is_local_and_cautious(monkeypatch
 
 def test_preprocessor_classifier_and_intent_follow_quips():
     from preprocessor_brain import Domain, Intent, IntentDetector, RequestClassifier
+    from quips import analyze_request
 
-    query = "create a file called delete.txt"
-    assert RequestClassifier().classify(query).domain == Domain.DIRECTORY
-    assert IntentDetector().detect(query).intent == Intent.CREATE_FILE
+    for query in (
+        "create a file called delete.txt",
+        "can you create a file called x.txt",
+    ):
+        unit = analyze_request(query, Ag.detect_intent).requests[0]
+        assert RequestClassifier().classify(query).domain == Domain.DIRECTORY
+        assert IntentDetector().detect(query).intent == Intent.CREATE_FILE
+        assert unit.intent == "CREATE_FILE"
+        assert unit.category == RequestCategory.FILE_OPERATION
 
 
 def test_parsed_command_serializes_completion_diagnostics():

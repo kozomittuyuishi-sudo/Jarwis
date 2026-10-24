@@ -248,6 +248,12 @@ _CONTENT_LITERAL_MARKER_RE = re.compile(
     r"content(?:s)?)\s*:\s*",
     re.IGNORECASE,
 )
+_TEXT_GENERATION_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:create|write|draft|compose|generate|prepare)\s+"
+    r"(?:(?:a|an|the)\s+)?(?:short\s+|brief\s+|quick\s+)?"
+    r"(?:summary|essay|story|article|report|poem|outline|lesson|script)\b",
+    re.IGNORECASE,
+)
 _WRITE_FILE_RE = re.compile(
     r"""^\s*write\s+(?:"[^"]*"|'[^']*')\s+(?:into|to|in)\s+.+$""",
     re.IGNORECASE,
@@ -601,6 +607,9 @@ def _classify_broad_category(text: str) -> tuple[str, str, str]:
     which remains the single source for self-info semantics.  Once ownership
     is known, it cannot be overwritten by an unrecognised legacy intent.
     """
+    if _TEXT_GENERATION_RE.search(text):
+        return RequestCategory.GENERAL, "GENERAL_REASONING", RoutingDecision.LLM_FALLBACK
+
     has_explicit_file_operation = bool(
         _FILE_OPERATION_RE.search(text)
         or _WRITE_FILE_RE.search(text)

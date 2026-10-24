@@ -121,6 +121,17 @@ def test_unquoted_content_connectors_are_not_split_into_requests():
     )
 
 
+def test_document_generation_about_file_topics_is_not_file_execution():
+    for query in (
+        "Create a summary of node.js",
+        "write an essay about the file system",
+    ):
+        unit = analyze_request(query, _legacy_intent).requests[0]
+        assert unit.category == RequestCategory.GENERAL
+        assert unit.intent == "GENERAL_REASONING"
+        assert unit.routing_decision == RoutingDecision.LLM_FALLBACK
+
+
 def test_several_independent_action_phrases_remain_distinct():
     result = analyze_request(
         "Create alpha.txt, create beta.txt, and list the current directory.",
