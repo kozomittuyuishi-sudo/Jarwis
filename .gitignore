@@ -11,7 +11,10 @@ logs.txt
 kiro-cli.exe
 *.exe
 
+# Runtime state is local data and must not be committed.
 data/warehouse/
+configuration/memory.json
+configuration/tasks.json
 .vscode/
 .idea/
 .aider*
