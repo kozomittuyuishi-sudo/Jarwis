@@ -778,36 +778,24 @@ class RequestClassifier:
 
     _DIRECTORY_NOUNS = re.compile(r"\b(?:file|folder|directory|workspace|path)\b", re.IGNORECASE)
 
-    def classify(self, user_input: str) -> ClassificationResult:
-        text = (user_input or "").strip()
-        if not text:
+    def classify(self, user_input: str, request_unit: Optional[Any] = None) -> ClassificationResult:
+        unit = _quips_request_unit(user_input, request_unit)
+        if unit is None:
             return ClassificationResult(Domain.UNKNOWN, 0.0, "Empty input.")
 
-        for pattern in self._SELF_INFO_PATTERNS:
-            if pattern.search(text):
-                return ClassificationResult(Domain.SELF_INFO, 0.9,
-                                             f"Matched self-info pattern: {pattern.pattern}")
-
-        for pattern in self._DIRECTORY_PATTERNS:
-            if pattern.search(text):
-                return ClassificationResult(Domain.DIRECTORY, 0.9,
-                                             f"Matched directory pattern: {pattern.pattern}")
-
-        if self._DIRECTORY_NOUNS.search(text):
-            # A directory-related noun is present but no confident action
-            # verb/pattern matched — flag DIRECTORY at low confidence so
-            # intent detection can (correctly) come back UNKNOWN and
-            # trigger a clarification instead of guessing an operation.
-            return ClassificationResult(Domain.DIRECTORY, 0.35,
-                                         "Directory-related noun present without a "
-                                         "confident action pattern.")
-
-        if len(text.split()) >= 2 and re.search(r"[A-Za-z]{3,}", text):
-            return ClassificationResult(Domain.GENERAL_LLM, 0.55,
-                                         "No deterministic domain matched; routable "
-                                         "to general LLM reasoning.")
-
-        return ClassificationResult(Domain.UNKNOWN, 0.2, "Insufficient signal to classify.")
+        category = str(getattr(unit, "category", "UNKNOWN"))
+        if category == "SELF_INFO":
+            domain = Domain.SELF_INFO
+        elif category in {"FILE_OPERATION", "WORKSPACE_QUERY"}:
+            domain = Domain.DIRECTORY
+        elif category == "UNKNOWN":
+            domain = Domain.UNKNOWN
+        else:
+            domain = Domain.GENERAL_LLM
+        confidence = 0.9 if getattr(unit, "confidence", "high") == "high" else 0.35
+        return ClassificationResult(
+            domain, confidence, f"QUIPS classified {category}/{getattr(unit, 'intent', 'UNKNOWN')}."
+        )
 
 
 # =============================================================================
@@ -957,13 +945,48 @@ class IntentDetector:
         (re.compile(r"^\s*(?:list|show)\b", re.IGNORECASE), Intent.LIST_DIRECTORY),
     ]
 
-    def detect(self, text: str) -> IntentResult:
-        for pattern, intent in self._RULES:
-            if pattern.search(text):
-                return IntentResult(intent=intent, confidence=0.85,
-                                     reason=f"Matched rule for {intent}.")
-        return IntentResult(intent=Intent.UNKNOWN, confidence=0.0,
-                             reason="No directory intent pattern matched.")
+    _QUIPS_INTENT_ALIASES = {
+        "WORKSPACE_QUERY": Intent.CURRENT_DIRECTORY,
+        "WORKSPACE_SET": Intent.SWITCH_DIRECTORY,
+        "NAVIGATE_DIRECTORY": Intent.NAVIGATE,
+        "OPEN_TARGET": Intent.NAVIGATE,
+        "CREATE_DIRECTORY": Intent.CREATE_FOLDER,
+        "DELETE_TARGET": Intent.DELETE,
+        "RENAME_TARGET": Intent.RENAME,
+        "MOVE_TARGET": Intent.MOVE,
+        "COPY_TARGET": Intent.COPY,
+        "SEARCH_FILES": Intent.SEARCH,
+        "EXPLAIN_FILE": Intent.INSPECT,
+    }
+
+    def detect(self, text: str, request_unit: Optional[Any] = None) -> IntentResult:
+        unit = _quips_request_unit(text, request_unit)
+        if unit is None:
+            return IntentResult(Intent.UNKNOWN, 0.0, "QUIPS produced no request unit.")
+        quips_intent = str(getattr(unit, "intent", "UNKNOWN"))
+        intent_values = {
+            value for name, value in vars(Intent).items()
+            if name.isupper() and isinstance(value, str)
+        }
+        intent = self._QUIPS_INTENT_ALIASES.get(quips_intent, quips_intent)
+        if intent not in intent_values:
+            intent = Intent.UNKNOWN
+        confidence = 0.85 if intent != Intent.UNKNOWN else 0.0
+        return IntentResult(
+            intent, confidence, f"QUIPS intent: {quips_intent}."
+        )
+
+
+def _quips_request_unit(text: str, request_unit: Optional[Any] = None) -> Optional[Any]:
+    """Return the existing QUIPS analysis unit without a parallel rule pass."""
+    if request_unit is not None:
+        return request_unit
+    if not isinstance(text, str) or not text.strip():
+        return None
+    from quips import analyze_request
+
+    result = analyze_request(text)
+    return result.requests[0] if result.requests else None
 
 
 # =============================================================================
@@ -2065,15 +2088,18 @@ class PreprocessorBrain:
 
     def can_handle(self, user_input: str) -> bool:
         """Deterministic yes/no: can the Preprocessor Brain fully handle this?"""
-        classification = self.classifier.classify(user_input)
+        unit = _quips_request_unit(user_input)
+        classification = self.classifier.classify(user_input, unit)
         if classification.domain == Domain.SELF_INFO:
             return True
         if classification.domain == Domain.DIRECTORY and classification.confidence >= 0.5:
-            intent = self.intent_detector.detect(user_input.strip())
+            intent = self.intent_detector.detect(user_input.strip(), unit)
             return intent.intent != Intent.UNKNOWN
         return False
 
-    def process(self, user_input: Optional[str]) -> PreprocessorResult:
+    def process(
+        self, user_input: Optional[str], request_unit: Optional[Any] = None,
+    ) -> PreprocessorResult:
         """
         Main entry point. NEVER raises.
 
@@ -2082,7 +2108,7 @@ class PreprocessorBrain:
         the Preprocessor Brain has deliberately declined to guess.
         """
         try:
-            return self._process_inner(user_input)
+            return self._process_inner(user_input, request_unit)
         except Exception as exc:  # absolute safety net
             return PreprocessorResult(
                 success=False, domain=Domain.UNKNOWN, intent=Intent.UNKNOWN,
@@ -2128,6 +2154,12 @@ class PreprocessorBrain:
             metadata={"source": "QUIPS", "request": str(original_text)},
         )
 
+    def process_request_unit(
+        self, user_input: str, request_unit: Any,
+    ) -> PreprocessorResult:
+        """Handle a request already classified by the live QUIPS pass."""
+        return self.process(user_input, request_unit=request_unit)
+
     def _answer_self_info(self, intent: str, text: str) -> str:
         answer = self.self_info.answer(intent)
         if (
@@ -2144,7 +2176,9 @@ class PreprocessorBrain:
     # Internal
     # ------------------------------------------------------------------
 
-    def _process_inner(self, user_input: Optional[str]) -> PreprocessorResult:
+    def _process_inner(
+        self, user_input: Optional[str], request_unit: Optional[Any] = None,
+    ) -> PreprocessorResult:
         if not user_input or not isinstance(user_input, str) or not user_input.strip():
             return PreprocessorResult(
                 success=False, domain=Domain.UNKNOWN, intent=Intent.UNKNOWN,
@@ -2153,13 +2187,15 @@ class PreprocessorBrain:
             )
 
         text = user_input.strip()
-        classification = self.classifier.classify(text)
+        unit = _quips_request_unit(text, request_unit)
+        classification = self.classifier.classify(text, unit)
 
         if classification.domain == Domain.SELF_INFO:
-            return self._handle_self_info(text, classification)
+            intent = str(getattr(unit, "intent", "CAPABILITIES"))
+            return self.process_self_info_intent(intent, text)
 
         if classification.domain == Domain.DIRECTORY:
-            return self._handle_directory(text, classification)
+            return self._handle_directory(text, classification, unit)
 
         if classification.domain == Domain.GENERAL_LLM:
             return PreprocessorResult(
@@ -2187,8 +2223,10 @@ class PreprocessorBrain:
                       "intent_reason": intent_result.reason},
         )
 
-    def _handle_directory(self, text: str, classification: ClassificationResult) -> PreprocessorResult:
-        intent_result = self.intent_detector.detect(text)
+    def _handle_directory(
+        self, text: str, classification: ClassificationResult, request_unit: Any,
+    ) -> PreprocessorResult:
+        intent_result = self.intent_detector.detect(text, request_unit)
 
         if intent_result.intent == Intent.UNKNOWN or classification.confidence < 0.5:
             # Do NOT guess. Never perform a dangerous/irreversible
@@ -2209,7 +2247,8 @@ class PreprocessorBrain:
                 },
             )
 
-        cmd = self.parser.parse(intent_result.intent, text)
+        parse_text = str(getattr(request_unit, "text", text) or text)
+        cmd = self.parser.parse(intent_result.intent, parse_text)
 
         if not cmd.complete:
             return PreprocessorResult(

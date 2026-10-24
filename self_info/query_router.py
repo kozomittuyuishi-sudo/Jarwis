@@ -225,6 +225,10 @@ _TASK_ASSESSMENT_PREFIXES: tuple = (
 _LIMITATIONS_KEYWORDS: tuple = (
     "limitation",
     "limitations",
+    "don't support",
+    "don't you support",
+    "do not support",
+    "do not you support",
     "can't do",
     "cannot do",
     "not able",

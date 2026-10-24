@@ -2239,7 +2239,12 @@ def process_input(
         search_processor = preprocessor_brain or PreprocessorBrain(
             directory_control=directory_control or DirectoryControl()
         )
-        search_result = search_processor.process(user_input)
+        if hasattr(search_processor, "process_request_unit"):
+            search_result = search_processor.process_request_unit(
+                user_input, request_unit,
+            )
+        else:
+            search_result = search_processor.process(user_input)
         if search_result.domain == _PBDomain.DIRECTORY and not search_result.requires_llm:
             _record_preprocessor_action(
                 working_memory,

@@ -182,6 +182,11 @@ _FILE_OPERATION_RE = re.compile(
     r"\b(?:" + "|".join(_FILE_OPERATION_CORE_VERBS) + r")\b.*(?:" + _FILE_OPERATION_TARGET_WORDS + ")",
     re.IGNORECASE,
 )
+_PATH_OPERATION_RE = re.compile(
+    r"\b(?:list|show|open|read|create|make|write|delete|remove|copy|move|rename|search|find)\b"
+    r".*(?:[A-Za-z]:[\\/]|/|\.\.[\\/]|\.[\\/])",
+    re.IGNORECASE,
+)
 _CREATE_FOLDER_FILE_WORKFLOW = re.compile(
     r"^\s*(?:create|make)\s+(?:a\s+)?(?:folder|directory)\s+"
     r"(?:(?:called|named)\s+)?(?P<folder>\"[^\"]+\"|'[^']+'|.+?)\s+"
@@ -661,6 +666,7 @@ def _classify_broad_category(text: str) -> tuple[str, str, str]:
     if (
         _BARE_OPEN_TARGET_RE.search(text)
         or _FILE_OPERATION_RE.search(text)
+        or _PATH_OPERATION_RE.search(text)
         or _WRITE_FILE_RE.search(text)
         or _APPEND_FILE_RE.search(text)
         or _SEARCH_FILES_RE.search(text)
@@ -674,6 +680,8 @@ def _classify_broad_category(text: str) -> tuple[str, str, str]:
             return RequestCategory.FILE_OPERATION, "CREATE_FOLDER", RoutingDecision.LEGACY_INTENT_ROUTER
         if _SEARCH_FILES_RE.search(text):
             return RequestCategory.FILE_OPERATION, "SEARCH_FILES", RoutingDecision.LEGACY_INTENT_ROUTER
+        if _PATH_OPERATION_RE.search(text) and re.search(r"\b(?:list|show)\b", text):
+            return RequestCategory.FILE_OPERATION, "LIST_DIRECTORY", RoutingDecision.LEGACY_INTENT_ROUTER
         if re.search(r"\b(?:create|make)\b", text):
             return RequestCategory.FILE_OPERATION, "CREATE_FILE", RoutingDecision.LEGACY_INTENT_ROUTER
         if (

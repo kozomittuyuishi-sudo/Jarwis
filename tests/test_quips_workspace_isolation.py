@@ -245,6 +245,33 @@ def test_preprocessor_fidelity_status_question_is_local_and_cautious(monkeypatch
     assert "Not yet implemented: delete files/folders" in response
 
 
+def test_preprocessor_classifier_and_intent_follow_quips():
+    from preprocessor_brain import Domain, Intent, IntentDetector, RequestClassifier
+
+    query = "create a file called delete.txt"
+    assert RequestClassifier().classify(query).domain == Domain.DIRECTORY
+    assert IntentDetector().detect(query).intent == Intent.CREATE_FILE
+
+
+def test_preprocessor_process_reuses_one_quips_analysis(monkeypatch):
+    import quips
+
+    original = quips.analyze_request
+    calls = []
+
+    def counted(*args, **kwargs):
+        calls.append(args[0] if args else kwargs.get("user_input"))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(quips, "analyze_request", counted)
+    result = PreprocessorBrain().process("create file")
+
+    assert calls == ["create file"]
+    assert result.success is False
+    assert result.intent == "CREATE_FILE"
+    assert result.requires_llm is False
+
+
 def test_general_request_does_not_require_a_workspace():
     class NoWorkspaceRouting:
         def process(self, _query):
