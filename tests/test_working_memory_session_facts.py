@@ -205,6 +205,16 @@ def test_session_fact_miss_and_unavailable_memory_are_not_model_fallbacks():
     )
 
 
+def test_generic_lowercase_project_phrase_is_not_a_named_session_project():
+    query = "How does project management work?"
+
+    assert Ag._PROJECT_NAME_RE.findall(query) == []
+    assert Ag._PROJECT_NAME_RE.findall("Project Borealis uses JavaScript") == [
+        "Project Borealis",
+    ]
+    assert Ag._session_fact_candidates("project management uses Agile") == []
+
+
 def test_ordinal_project_reference_uses_second_subject_from_working_memory():
     memory = WorkingMemory()
     memory.remember_session_facts(_facts())

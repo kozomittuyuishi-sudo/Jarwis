@@ -508,14 +508,12 @@ _SESSION_SCOPE_RE = re.compile(
 )
 _PROJECT_NAME_RE = re.compile(
     r"\bProject\s+(?!is\b|called\b|i\b|the\b|that\b|uses\b|was\b)"
-    r"[A-Z0-9][\w-]*",
-    re.IGNORECASE,
+    r"[A-Z0-9][\w-]*"
 )
 _PROJECT_LANGUAGE_RE = re.compile(
     r"\b(?P<subject>Project\s+[A-Z0-9][\w-]*)\s+"
     r"(?:uses|is\s+built\s+with|is\s+written\s+in|uses\s+the\s+language)\s+"
-    r"(?P<value>[^,.;]+)",
-    re.IGNORECASE,
+    r"(?P<value>[^,.;]+)"
 )
 
 

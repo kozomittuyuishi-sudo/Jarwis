@@ -264,13 +264,6 @@ class ParsedCommand:
 # the actual filesystem name). NEVER applied to extracted `content`.
 _TRAILING_PUNCT = ".,!?;:\"')]}\u2019\u201d"
 _LEADING_PUNCT = "\"'(\u2018\u201c"
-_PREPROCESSOR_FIDELITY_STATUS_RE = re.compile(
-    r"\b(?:all|every)\b.*\bpreprocessor(?:\s+brain)?\s+fidelit(?:y|ies)\b"
-    r".*\b(?:working|functional)\b",
-    re.IGNORECASE,
-)
-
-
 def _strip_target_punct(value: str) -> str:
     value = value.strip()
     while value and value[-1] in _TRAILING_PUNCT:
@@ -2163,6 +2156,8 @@ class PreprocessorBrain:
 
     def _answer_self_info(self, intent: str, text: str) -> str:
         answer = self.self_info.answer(intent)
+        from quips import _PREPROCESSOR_FIDELITY_STATUS_RE
+
         if (
             intent == Intent.GET_CAPABILITIES
             and _PREPROCESSOR_FIDELITY_STATUS_RE.search(str(text))
