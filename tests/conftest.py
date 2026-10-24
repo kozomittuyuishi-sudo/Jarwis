@@ -51,6 +51,7 @@ def provider_call_guard(monkeypatch):
             monkeypatch.setattr(Jarwis, name, replacement)
 
     yield calls
+    assert calls["ask_cloud_direct"] == 0, "Tests must not attempt cloud calls"
     for name, count in calls.items():
         _PROVIDER_TOTALS[name] += count
 
