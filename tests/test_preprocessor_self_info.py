@@ -55,3 +55,20 @@ def test_quips_self_info_subtype_is_answered_without_reclassifying_wording():
     assert result.intent == Intent.GET_ARCHITECTURE
     assert result.requires_llm is False
     assert result.metadata["source"] == "QUIPS"
+
+
+def test_default_architecture_matches_the_live_cli_call_graph():
+    result = PreprocessorBrain().process_self_info_intent("ARCHITECTURE")
+
+    assert "QUIPS" in result.result
+    assert "ANVIL" in result.result
+    assert "DirectoryControl" in result.result
+    assert "not called by Jarwis.main()" in result.result
+    assert "sits in front of both" not in result.result
+
+
+def test_default_brain_info_does_not_claim_a_fixed_model():
+    result = PreprocessorBrain().process_self_info_intent("BRAINS")
+
+    assert "configuration/brain_registry.json" in result.result
+    assert "qwen2.5:3b" not in result.result

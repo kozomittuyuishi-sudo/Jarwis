@@ -629,26 +629,25 @@ class CapabilityRegistry:
         return " ".join(lines)
 
 
-# Static, verified architecture facts (Section 2/3/4 of the design doc).
-# These describe what has ACTUALLY been built, per the current design
-# doc, not invented behavior. Override via PreprocessorBrain(...) kwargs
-# if AG's real architecture facts should take precedence at runtime.
+# Verified default facts for direct PreprocessorBrain use. Runtime callers
+# can override these values when they have fresher environment-specific data.
 DEFAULT_BRAIN_INFO: Dict[str, Any] = {
-    "local_brain": "Ollama-based, runs locally, currently uses qwen2.5:3b, "
-                   "no internet required.",
-    "cloud_brain": "OpenRouter-based external LLM, used for deeper/general "
-                   "reasoning, includes adaptive preparation/validation/retry logic.",
-    "mode": "Auto mode: local first, cloud fallback.",
+    "local_brain": "Ollama-based local model selected from JARWIS_OLLAMA_MODEL "
+                   "or configuration/brain_registry.json.",
+    "cloud_brain": "OpenRouter external provider, used when the configured brain "
+                   "mode or explicit fallback path selects cloud generation.",
+    "mode": "Available modes are local, cloud, and auto; auto tries local before cloud fallback.",
 }
 
 DEFAULT_ARCHITECTURE_INFO: str = (
-    "AG has two evolutionary execution paths: (1) the primary live path — "
-    "Jarwis.py -> intent routing -> brain -> response, and (2) the formal "
-    "pipeline — ag_pipeline.py -> CognitiveEngine -> BrainDispatcher -> "
-    "ResponseProcessor -> ExecutiveLayer. The Preprocessor Brain is a "
-    "deterministic offline processing layer that sits in front of both "
-    "brain paths, handling self-info and directory requests without "
-    "requiring an LLM call."
+    "The main CLI first analyzes each request with QUIPS and validates its action "
+    "plan with ANVIL (ExecutiveLayer). Filesystem operations run through the "
+    "existing DirectoryControl. The Preprocessor Brain answers deterministic "
+    "self-information requests and handles selected search requests; the CLI "
+    "passes it the same DirectoryControl instance. CognitiveEngine.process_turn "
+    "runs for selected validated fallback, file-explanation, recall, or unknown "
+    "requests before generation. AGPipeline is a separate pipeline entry point "
+    "and is not called by Jarwis.main()."
 )
 
 
