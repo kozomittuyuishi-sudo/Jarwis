@@ -286,6 +286,40 @@ def test_preprocessor_process_reuses_one_quips_analysis(monkeypatch):
     assert result.requires_llm is False
 
 
+def test_preprocessor_unresolved_target_is_rejected_before_executor(tmp_path, monkeypatch):
+    control = Ag.DirectoryControl()
+    control.set_directory(str(tmp_path))
+    brain = PreprocessorBrain(directory_control=control)
+    executor_calls = []
+    monkeypatch.setattr(
+        brain.executor,
+        "execute",
+        lambda command: executor_calls.append(command.intent),
+    )
+
+    result = brain.process("read missing.txt")
+
+    assert result.success is False
+    assert result.error == "NOT_FOUND"
+    assert executor_calls == []
+
+
+def test_preprocessor_unsupported_operation_is_rejected_before_executor(monkeypatch):
+    brain = PreprocessorBrain(directory_control=object())
+    executor_calls = []
+    monkeypatch.setattr(
+        brain.executor,
+        "execute",
+        lambda command: executor_calls.append(command.intent),
+    )
+
+    result = brain.process("create a file called output.txt")
+
+    assert result.success is False
+    assert result.error == "CAPABILITY_UNAVAILABLE"
+    assert executor_calls == []
+
+
 def test_general_request_does_not_require_a_workspace():
     class NoWorkspaceRouting:
         def process(self, _query):

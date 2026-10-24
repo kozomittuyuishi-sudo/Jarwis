@@ -2278,6 +2278,97 @@ class PreprocessorBrain:
                           "command": cmd.to_dict()},
             )
 
+        # Validate paths before handing a command to the filesystem executor.
+        # Search patterns and workspace changes have their own resolution rules.
+        if cmd.intent not in {Intent.CURRENT_DIRECTORY, Intent.SWITCH_DIRECTORY, Intent.SEARCH}:
+            from target_resolution_models import ActionHint, TargetReference, TargetType
+            from target_resolver import ResolutionStatus, TargetResolver
+
+            source_intents = {Intent.RENAME, Intent.MOVE, Intent.COPY}
+            target = cmd.source if cmd.intent in source_intents else cmd.target
+            if not target:
+                return PreprocessorResult(
+                    success=False, domain=Domain.DIRECTORY, intent=cmd.intent,
+                    operation=cmd.intent, error=DirErrorCode.AMBIGUOUS_REQUEST,
+                    error_domain=ErrorDomain.PREPROCESSOR, requires_llm=False,
+                    metadata={
+                        "clarification_needed": True,
+                        "missing_fields": ["target"],
+                        "message": "I couldn't determine a filesystem target.",
+                        "command": cmd.to_dict(),
+                    },
+                )
+
+            target_type = (
+                TargetType.DIRECTORY
+                if cmd.intent in {Intent.CREATE_FOLDER, Intent.LIST_DIRECTORY, Intent.NAVIGATE}
+                else TargetType.FILE
+            )
+            action_hint = {
+                Intent.CREATE_FILE: ActionHint.CREATE,
+                Intent.CREATE_FOLDER: ActionHint.CREATE,
+                Intent.WRITE_FILE: ActionHint.WRITE,
+                Intent.APPEND_FILE: ActionHint.APPEND,
+                Intent.READ_FILE: ActionHint.READ,
+                Intent.LIST_DIRECTORY: ActionHint.LIST,
+                Intent.INSPECT: ActionHint.ACCESS,
+                Intent.NAVIGATE: ActionHint.ACCESS,
+                Intent.DELETE: ActionHint.DELETE,
+                Intent.RENAME: ActionHint.RENAME_SOURCE,
+                Intent.MOVE: ActionHint.MOVE_SOURCE,
+                Intent.COPY: ActionHint.COPY_SOURCE,
+            }.get(cmd.intent, ActionHint.UNSPECIFIED)
+            resolver = TargetResolver(workspace_source=self.directory_ops)
+            resolved = resolver.resolve(TargetReference(
+                original_target=target,
+                target_type=target_type,
+                action=action_hint,
+            ))
+            if resolved.status != ResolutionStatus.RESOLVED:
+                error_by_status = {
+                    ResolutionStatus.NOT_FOUND: DirErrorCode.NOT_FOUND,
+                    ResolutionStatus.MISSING_CONTEXT: DirErrorCode.NO_ACTIVE_WORKSPACE,
+                    ResolutionStatus.OUTSIDE_SCOPE: DirErrorCode.OUT_OF_WORKSPACE,
+                    ResolutionStatus.AMBIGUOUS: DirErrorCode.AMBIGUOUS_REQUEST,
+                }
+                return PreprocessorResult(
+                    success=False, domain=Domain.DIRECTORY, intent=cmd.intent,
+                    operation=cmd.intent, target=target,
+                    error=error_by_status.get(resolved.status, DirErrorCode.OPERATION_FAILED),
+                    error_domain=ErrorDomain.DIRECTORY_CONTROL,
+                    confidence=intent_result.confidence, requires_llm=False,
+                    metadata={
+                        "target_resolution": resolved.to_dict(),
+                        "command": cmd.to_dict(),
+                    },
+                )
+
+            destination_action = {
+                Intent.RENAME: ActionHint.RENAME_DESTINATION,
+                Intent.MOVE: ActionHint.MOVE_DESTINATION,
+                Intent.COPY: ActionHint.COPY_DESTINATION,
+            }.get(cmd.intent)
+            if cmd.destination and destination_action is not None:
+                destination = resolver.resolve(TargetReference(
+                    original_target=cmd.destination,
+                    target_type=target_type,
+                    action=destination_action,
+                ))
+                if destination.status != ResolutionStatus.RESOLVED:
+                    return PreprocessorResult(
+                        success=False, domain=Domain.DIRECTORY, intent=cmd.intent,
+                        operation=cmd.intent, target=cmd.destination,
+                        error=error_by_status.get(
+                            destination.status, DirErrorCode.OPERATION_FAILED,
+                        ),
+                        error_domain=ErrorDomain.DIRECTORY_CONTROL,
+                        confidence=intent_result.confidence, requires_llm=False,
+                        metadata={
+                            "target_resolution": destination.to_dict(),
+                            "command": cmd.to_dict(),
+                        },
+                    )
+
         result = self.executor.execute(cmd)
         result.confidence = min(result.confidence, intent_result.confidence) or intent_result.confidence
         return result
