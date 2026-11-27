@@ -1,0 +1,906 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "absolute-existing-file",
+      "component": "target_resolver",
+      "kind": "resolve",
+      "setup": {
+        "files": {
+          "report.txt": "report"
+        }
+      },
+      "input": {
+        "original_target": "${WORKSPACE}/report.txt",
+        "resolution_mode": "ABSOLUTE_PATH",
+        "action": "READ"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "method": "ABSOLUTE_PATH",
+          "target_type": "FILE",
+          "existence_state": "EXISTS_FILE"
+        }
+      }
+    },
+    {
+      "id": "absolute-existing-directory",
+      "component": "target_resolver",
+      "kind": "resolve",
+      "setup": {
+        "directories": [
+          "folder with spaces"
+        ]
+      },
+      "input": {
+        "original_target": "${WORKSPACE}/folder with spaces",
+        "resolution_mode": "ABSOLUTE_PATH",
+        "target_type": "FILE"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "target_type": "DIRECTORY",
+          "existence_state": "EXISTS_DIRECTORY"
+        }
+      }
+    },
+    {
+      "id": "absolute-forward-slash-drive-path",
+      "component": "target_resolver",
+      "kind": "resolve",
+      "setup": {
+        "files": {
+          "forward.txt": "forward"
+        }
+      },
+      "input": {
+        "original_target": "${WORKSPACE_FORWARD}/forward.txt",
+        "resolution_mode": "ABSOLUTE_PATH"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "target_type": "FILE",
+          "existence_state": "EXISTS_FILE"
+        }
+      }
+    },
+    {
+      "id": "relative-to-active-workspace",
+      "component": "target_resolver",
+      "kind": "resolve",
+      "setup": {
+        "files": {
+          "relative.txt": "relative"
+        }
+      },
+      "input": {
+        "original_target": "relative.txt",
+        "resolution_mode": "RELATIVE_PATH"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "method": "RELATIVE_PATH",
+          "existence_state": "EXISTS_FILE"
+        }
+      }
+    },
+    {
+      "id": "nested-workspace-relative-backslashes",
+      "component": "target_resolver",
+      "kind": "resolve",
+      "setup": {
+        "files": {
+          "nested/deep/file.txt": "nested"
+        }
+      },
+      "input": {
+        "original_target": "nested\\deep\\file.txt",
+        "resolution_mode": "WORKSPACE_RELATIVE"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "method": "WORKSPACE_RELATIVE",
+          "existence_state": "EXISTS_FILE"
+        }
+      }
+    },
+    {
+      "id": "workspace-relative-forward-slashes",
+      "component": "target_resolver",
+      "kind": "resolve",
+      "setup": {
+        "files": {
+          "nested/forward.txt": "forward"
+        }
+      },
+      "input": {
+        "original_target": "nested/forward.txt",
+        "resolution_mode": "WORKSPACE_RELATIVE"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "existence_state": "EXISTS_FILE"
+        }
+      }
+    },
+    {
+      "id": "explicit-current-directory-base",
+      "component": "target_resolver",
+      "kind": "resolve",
+      "workspace_source": "none",
+      "setup": {
+        "sandbox_files": {
+          "current/file.txt": "current"
+        }
+      },
+      "input": {
+        "original_target": "file.txt",
+        "resolution_mode": "RELATIVE_PATH",
+        "context": {
+          "base_dir": "${SANDBOX}/current"
+        }
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "existence_state": "EXISTS_FILE"
+        }
+      }
+    },
+    {
+      "id": "no-implicit-current-directory",
+      "component": "target_resolver",
+      "kind": "resolve",
+      "workspace_source": "none",
+      "input": {
+        "original_target": "file.txt",
+        "resolution_mode": "RELATIVE_PATH"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "MISSING_CONTEXT",
+          "method": "NONE",
+          "resolved_path": null
+        }
+      }
+    },
+    {
+      "id": "relative-explicit-base-outside-workspace-is-rejected",
+      "component": "target_resolver",
+      "kind": "resolve",
+      "setup": {
+        "sandbox_files": {
+          "outside-base/file.txt": "outside"
+        }
+      },
+      "input": {
+        "original_target": "file.txt",
+        "resolution_mode": "RELATIVE_PATH",
+        "context": {
+          "base_dir": "${SANDBOX}/outside-base"
+        }
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "OUTSIDE_SCOPE",
+          "method": "RELATIVE_PATH"
+        }
+      }
+    },
+    {
+      "id": "absolute-target-outside-workspace-is-rejected",
+      "component": "target_resolver",
+      "kind": "resolve",
+      "setup": {
+        "outside_files": {
+          "outside.txt": "outside"
+        }
+      },
+      "input": {
+        "original_target": "${OUTSIDE}/outside.txt",
+        "resolution_mode": "ABSOLUTE_PATH"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "OUTSIDE_SCOPE"
+        }
+      }
+    },
+    {
+      "id": "parent-traversal-within-workspace-normalizes",
+      "component": "target_resolver",
+      "setup": {
+        "files": {
+          "file.txt": "file"
+        }
+      },
+      "input": {
+        "original_target": "nested/../file.txt",
+        "resolution_mode": "WORKSPACE_RELATIVE"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "existence_state": "EXISTS_FILE"
+        }
+      }
+    },
+    {
+      "id": "parent-traversal-outside-workspace-rejected",
+      "component": "target_resolver",
+      "kind": "resolve",
+      "setup": {
+        "outside_files": {
+          "outside.txt": "outside"
+        }
+      },
+      "input": {
+        "original_target": "../outside/outside.txt",
+        "resolution_mode": "WORKSPACE_RELATIVE"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "OUTSIDE_SCOPE"
+        }
+      }
+    },
+    {
+      "id": "missing-target-create-remains-resolved",
+      "component": "target_resolver",
+      "input": {
+        "original_target": "new.txt",
+        "resolution_mode": "WORKSPACE_RELATIVE",
+        "action": "CREATE"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "existence_state": "NOT_EXISTS"
+        }
+      }
+    },
+    {
+      "id": "missing-target-read-downgrades-to-not-found",
+      "component": "target_resolver",
+      "input": {
+        "original_target": "missing.txt",
+        "resolution_mode": "WORKSPACE_RELATIVE",
+        "action": "READ"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "NOT_FOUND",
+          "existence_state": "NOT_EXISTS",
+          "metadata": {
+            "action_policy_applied": "READ"
+          }
+        }
+      }
+    },
+    {
+      "id": "file-system-type-overrides-directory-hint",
+      "component": "target_resolver",
+      "setup": {
+        "files": {
+          "actual-file.txt": "file"
+        }
+      },
+      "input": {
+        "original_target": "actual-file.txt",
+        "resolution_mode": "WORKSPACE_RELATIVE",
+        "target_type": "DIRECTORY"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "target_type": "FILE",
+          "existence_state": "EXISTS_FILE"
+        }
+      }
+    },
+    {
+      "id": "file-suffix-directory-overrides-file-hint",
+      "component": "target_resolver",
+      "setup": {
+        "directories": [
+          "folder.txt"
+        ]
+      },
+      "input": {
+        "original_target": "folder.txt",
+        "resolution_mode": "WORKSPACE_RELATIVE",
+        "target_type": "FILE"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "target_type": "DIRECTORY",
+          "existence_state": "EXISTS_DIRECTORY"
+        }
+      }
+    },
+    {
+      "id": "named-scope-active-workspace-name",
+      "component": "target_resolver",
+      "setup": {
+        "files": {
+          "scope.txt": "scope"
+        }
+      },
+      "input": {
+        "original_target": "scope.txt",
+        "scope": "workspace",
+        "resolution_mode": "NAMED_SCOPE"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "method": "NAMED_SCOPE",
+          "metadata": {
+            "scope": "workspace"
+          }
+        }
+      }
+    },
+    {
+      "id": "named-scope-direct-workspace-child",
+      "component": "target_resolver",
+      "setup": {
+        "directories": [
+          "nested"
+        ],
+        "files": {
+          "nested/scope.txt": "scope"
+        }
+      },
+      "input": {
+        "original_target": "scope.txt",
+        "scope": "nested",
+        "resolution_mode": "NAMED_SCOPE"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "method": "NAMED_SCOPE"
+        }
+      }
+    },
+    {
+      "id": "named-scope-registered",
+      "component": "target_resolver",
+      "setup": {
+        "directories": [
+          "projects"
+        ],
+        "files": {
+          "projects/scope.txt": "scope"
+        }
+      },
+      "scopes": [
+        {
+          "name": "Project",
+          "path": "${WORKSPACE}/projects"
+        }
+      ],
+      "input": {
+        "original_target": "scope.txt",
+        "scope": "project",
+        "resolution_mode": "NAMED_SCOPE"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "metadata": {
+            "scope": "project"
+          }
+        }
+      }
+    },
+    {
+      "id": "named-scope-not-found",
+      "component": "target_resolver",
+      "input": {
+        "original_target": "scope.txt",
+        "scope": "missing",
+        "resolution_mode": "NAMED_SCOPE"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "SCOPE_NOT_FOUND",
+          "resolved_path": null,
+          "metadata": {
+            "scope": "missing"
+          }
+        }
+      }
+    },
+    {
+      "id": "smart-search-unique-nested-name",
+      "component": "target_resolver",
+      "setup": {
+        "files": {
+          "nested/deep/search.txt": "search"
+        }
+      },
+      "input": {
+        "original_target": "search.txt",
+        "resolution_mode": "SMART_SEARCH"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "method": "SMART_SEARCH",
+          "existence_state": "EXISTS_FILE"
+        }
+      }
+    },
+    {
+      "id": "smart-search-multiple-matches-ambiguous",
+      "component": "target_resolver",
+      "setup": {
+        "files": {
+          "one/match.txt": "one",
+          "two/match.txt": "two"
+        }
+      },
+      "input": {
+        "original_target": "match.txt",
+        "resolution_mode": "SMART_SEARCH"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "AMBIGUOUS",
+          "resolved_path": null
+        }
+      }
+    },
+    {
+      "id": "smart-search-missing",
+      "component": "target_resolver",
+      "input": {
+        "original_target": "absent.txt",
+        "resolution_mode": "SMART_SEARCH"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "NOT_FOUND",
+          "method": "SMART_SEARCH",
+          "existence_state": "NOT_EXISTS"
+        }
+      }
+    },
+    {
+      "id": "smart-search-no-roots",
+      "component": "target_resolver",
+      "workspace_source": "none",
+      "input": {
+        "original_target": "absent.txt",
+        "resolution_mode": "SMART_SEARCH"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "MISSING_CONTEXT",
+          "method": "NONE"
+        }
+      }
+    },
+    {
+      "id": "smart-search-depth-limit",
+      "component": "target_resolver",
+      "setup": {
+        "files": {
+          "one/two/three/deep.txt": "deep"
+        }
+      },
+      "max_search_depth": 1,
+      "input": {
+        "original_target": "deep.txt",
+        "resolution_mode": "SMART_SEARCH"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "NOT_FOUND",
+          "method": "SMART_SEARCH"
+        }
+      }
+    },
+    {
+      "id": "smart-search-multiple-roots-return-sorted-candidates",
+      "component": "target_resolver",
+      "setup": {
+        "files": {
+          "a/item.txt": "a",
+          "b/item.txt": "b"
+        }
+      },
+      "input": {
+        "original_target": "item.txt",
+        "resolution_mode": "SMART_SEARCH",
+        "context": {
+          "search_roots": [
+            "${WORKSPACE}/b",
+            "${WORKSPACE}/a"
+          ]
+        }
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "AMBIGUOUS",
+          "resolved_path": null
+        }
+      }
+    },
+    {
+      "id": "exact-directory-and-same-stem-file-ambiguous",
+      "component": "target_resolver",
+      "setup": {
+        "directories": [
+          "foo"
+        ],
+        "files": {
+          "foo.txt": "file"
+        }
+      },
+      "input": {
+        "original_target": "foo",
+        "resolution_mode": "WORKSPACE_RELATIVE",
+        "target_type": "UNKNOWN"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "AMBIGUOUS",
+          "resolved_path": null,
+          "target_type": "UNKNOWN"
+        }
+      }
+    },
+    {
+      "id": "unicode-casefold-stem-collision",
+      "component": "target_resolver",
+      "setup": {
+        "directories": [
+          "Straße"
+        ],
+        "files": {
+          "STRASSE.txt": "collision"
+        }
+      },
+      "input": {
+        "original_target": "straße",
+        "resolution_mode": "WORKSPACE_RELATIVE",
+        "target_type": "UNKNOWN"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "AMBIGUOUS",
+          "resolved_path": null
+        }
+      }
+    },
+    {
+      "id": "context-reference-to-relative-path",
+      "component": "target_resolver",
+      "setup": {
+        "files": {
+          "nested/reference.txt": "reference"
+        }
+      },
+      "input": {
+        "original_target": "that file",
+        "resolution_mode": "CONTEXT_REFERENCE",
+        "context": {
+          "reference_path": "nested/reference.txt"
+        }
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "original_target": "that file",
+          "status": "RESOLVED",
+          "method": "CONTEXT_REFERENCE",
+          "metadata": {
+            "dereferenced_to": "nested/reference.txt"
+          }
+        }
+      }
+    },
+    {
+      "id": "context-reference-missing",
+      "component": "target_resolver",
+      "input": {
+        "original_target": "that file",
+        "resolution_mode": "CONTEXT_REFERENCE"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "MISSING_CONTEXT",
+          "method": "NONE",
+          "resolved_path": null
+        }
+      }
+    },
+    {
+      "id": "unspecified-mode-absolute-precedes-scope",
+      "component": "target_resolver",
+      "setup": {
+        "files": {
+          "absolute.txt": "absolute"
+        }
+      },
+      "input": {
+        "original_target": "${WORKSPACE}/absolute.txt",
+        "scope": "missing"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "method": "ABSOLUTE_PATH"
+        }
+      }
+    },
+    {
+      "id": "unspecified-mode-scope-precedes-workspace",
+      "component": "target_resolver",
+      "setup": {
+        "directories": [
+          "nested"
+        ],
+        "files": {
+          "nested/scoped.txt": "scope"
+        }
+      },
+      "input": {
+        "original_target": "scoped.txt",
+        "scope": "nested"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "method": "NAMED_SCOPE"
+        }
+      }
+    },
+    {
+      "id": "unspecified-mode-uses-active-workspace",
+      "component": "target_resolver",
+      "setup": {
+        "files": {
+          "implicit.txt": "implicit"
+        }
+      },
+      "input": {
+        "original_target": "implicit.txt"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "method": "WORKSPACE_RELATIVE"
+        }
+      }
+    },
+    {
+      "id": "empty-target-invalid",
+      "component": "target_resolver",
+      "input": {
+        "original_target": " ",
+        "resolution_mode": "RELATIVE_PATH"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "INVALID_TARGET",
+          "method": "NONE",
+          "target_type": "UNKNOWN"
+        }
+      }
+    },
+    {
+      "id": "nul-target-invalid",
+      "component": "target_resolver",
+      "input": {
+        "original_target": "bad\u0000name.txt",
+        "resolution_mode": "RELATIVE_PATH"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "INVALID_TARGET",
+          "method": "NONE"
+        }
+      }
+    },
+    {
+      "id": "unsupported-mode-is-explicit",
+      "component": "target_resolver",
+      "input": {
+        "original_target": "file.txt",
+        "resolution_mode": "FUTURE_MODE"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "UNSUPPORTED_REFERENCE",
+          "method": "NONE"
+        }
+      }
+    },
+    {
+      "id": "workspace-source-callable",
+      "component": "target_resolver",
+      "workspace_source": "callable",
+      "setup": {
+        "files": {
+          "callable.txt": "callable"
+        }
+      },
+      "input": {
+        "original_target": "callable.txt"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "status": "RESOLVED",
+          "existence_state": "EXISTS_FILE"
+        }
+      }
+    },
+    {
+      "id": "normalize-drive-forward-slashes-and-parent",
+      "component": "target_resolver",
+      "kind": "path_helpers",
+      "input": {
+        "path": "D:/AG/backup/../test.txt"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "looks_absolute": true,
+          "normalized": "D:\\AG\\test.txt"
+        }
+      }
+    },
+    {
+      "id": "normalize-redundant-windows-separators",
+      "component": "target_resolver",
+      "kind": "path_helpers",
+      "input": {
+        "path": "D:\\AG\\\\backup\\\\test.txt"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "looks_absolute": true,
+          "normalized": "D:\\AG\\backup\\test.txt"
+        }
+      }
+    },
+    {
+      "id": "normalize-unc-path",
+      "component": "target_resolver",
+      "kind": "path_helpers",
+      "input": {
+        "path": "\\\\server\\share\\folder\\..\\file.txt"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "looks_absolute": true,
+          "normalized": "\\\\server\\share\\file.txt"
+        }
+      }
+    },
+    {
+      "id": "posix-double-leading-slash",
+      "component": "target_resolver",
+      "kind": "path_helpers",
+      "input": {
+        "path": "//host/share/../file"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "looks_absolute": true,
+          "normalized": "//host/file"
+        }
+      }
+    },
+    {
+      "id": "posix-triple-leading-slash-collapses",
+      "component": "target_resolver",
+      "kind": "path_helpers",
+      "input": {
+        "path": "///host/share/../file"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "looks_absolute": true,
+          "normalized": "/host/file"
+        }
+      }
+    },
+    {
+      "id": "relative-windows-path-normalization",
+      "component": "target_resolver",
+      "kind": "path_helpers",
+      "input": {
+        "path": "backup\\nested\\..\\file.txt"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "looks_absolute": false,
+          "normalized": "backup\\file.txt"
+        }
+      }
+    },
+    {
+      "id": "drive-relative-path-is-not-absolute",
+      "component": "target_resolver",
+      "kind": "path_helpers",
+      "input": {
+        "path": "C:relative.txt"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "looks_absolute": false,
+          "normalized": "C:relative.txt"
+        }
+      }
+    },
+    {
+      "id": "path-normalization-trims-surrounding-whitespace",
+      "component": "target_resolver",
+      "kind": "path_helpers",
+      "input": {
+        "path": "  D:/Projects/file.txt  "
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "looks_absolute": false,
+          "normalized": "D:\\Projects\\file.txt"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,156 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "integer-target-type-is-preserved",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "integer.txt",
+        "target_type": 7
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "target_type": 7
+        }
+      }
+    },
+    {
+      "id": "floating-target-type-is-preserved",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "float.txt",
+        "target_type": 7.25
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "target_type": 7.25
+        }
+      }
+    },
+    {
+      "id": "numeric-string-remains-a-string",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "numeric-string.txt",
+        "target_type": "7"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "target_type": "7"
+        }
+      }
+    },
+    {
+      "id": "negative-out-of-vocabulary-number-is-preserved",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "negative.txt",
+        "target_type": -3
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "target_type": -3
+        }
+      }
+    },
+    {
+      "id": "zero-out-of-vocabulary-number-is-preserved",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "zero.txt",
+        "target_type": 0
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "target_type": 0
+        }
+      }
+    },
+    {
+      "id": "large-integer-is-preserved-without-rounding",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "large.txt",
+        "target_type": 9223372036854775808123456789
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "target_type": 9223372036854775808123456789
+        }
+      }
+    },
+    {
+      "id": "explicit-null-is-preserved",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "null.txt",
+        "target_type": null
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "target_type": null
+        }
+      }
+    },
+    {
+      "id": "boolean-value-is-preserved",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "boolean.txt",
+        "target_type": true
+      }
+    },
+    {
+      "id": "object-value-is-preserved",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "object.txt",
+        "target_type": {
+          "kind": "future"
+        }
+      }
+    },
+    {
+      "id": "array-value-is-preserved",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "array.txt",
+        "target_type": [
+          "FILE"
+        ]
+      }
+    },
+    {
+      "id": "valid-string-target-type-is-preserved",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "file.txt",
+        "target_type": "FILE"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "target_type": "FILE"
+        }
+      }
+    }
+  ]
+}

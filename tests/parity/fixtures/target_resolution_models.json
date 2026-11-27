@@ -1,0 +1,161 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "target-reference-defaults",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "notes.txt"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "original_target": "notes.txt",
+          "target_type": "UNKNOWN",
+          "scope": null,
+          "resolution_mode": "UNSPECIFIED",
+          "action": "UNSPECIFIED",
+          "context": {},
+          "raw_text": null
+        }
+      }
+    },
+    {
+      "id": "drive-letter-backslash-path",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "C:\\Jarwis\\reports\\annual.txt",
+        "target_type": "FILE",
+        "resolution_mode": "ABSOLUTE_PATH"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "original_target": "C:\\Jarwis\\reports\\annual.txt",
+          "resolution_mode": "ABSOLUTE_PATH"
+        }
+      }
+    },
+    {
+      "id": "drive-letter-forward-slash-path",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "D:/Jarwis/reports/annual.txt",
+        "target_type": "FILE",
+        "resolution_mode": "ABSOLUTE_PATH"
+      }
+    },
+    {
+      "id": "relative-path",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "notes.txt",
+        "resolution_mode": "RELATIVE_PATH",
+        "context": {
+          "base_dir": "C:\\sandbox"
+        }
+      }
+    },
+    {
+      "id": "nested-relative-path",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "nested\\reports\\2026\\summary.txt",
+        "resolution_mode": "RELATIVE_PATH"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "original_target": "nested\\reports\\2026\\summary.txt"
+        }
+      }
+    },
+    {
+      "id": "workspace-relative-path",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "src\\main.rs",
+        "resolution_mode": "WORKSPACE_RELATIVE",
+        "context": {
+          "base_dir": "C:\\isolated-workspace"
+        }
+      }
+    },
+    {
+      "id": "unicode-filename",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "docs\\naïve_雪.txt",
+        "target_type": "FILE",
+        "resolution_mode": "RELATIVE_PATH"
+      }
+    },
+    {
+      "id": "spaces-in-path",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "C:\\Jarwis Projects\\My Notes\\read me.txt",
+        "target_type": "FILE",
+        "resolution_mode": "ABSOLUTE_PATH"
+      }
+    },
+    {
+      "id": "unknown-enum-string-preserved",
+      "component": "target_resolution_models",
+      "kind": "target_reference",
+      "input": {
+        "original_target": "future.dat",
+        "target_type": "FUTURE_TARGET_KIND"
+      }
+    },
+    {
+      "id": "missing-required-field-errors-match",
+      "component": "target_resolution_models",
+      "kind": "resolved_target",
+      "input": {
+        "resolved_path": null,
+        "target_type": "UNKNOWN",
+        "status": "NOT_FOUND",
+        "method": "WORKSPACE_RELATIVE"
+      },
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "category": "invalid_input"
+        }
+      }
+    },
+    {
+      "id": "unresolved-missing-target",
+      "component": "target_resolution_models",
+      "kind": "resolved_target",
+      "input": {
+        "original_target": "missing.txt",
+        "resolved_path": "C:\\isolated-workspace\\missing.txt",
+        "target_type": "UNKNOWN",
+        "status": "NOT_FOUND",
+        "method": "WORKSPACE_RELATIVE",
+        "existence_state": "NOT_EXISTS",
+        "candidates": [],
+        "error": "target does not exist",
+        "metadata": {}
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "resolved_path": "C:\\isolated-workspace\\missing.txt",
+          "status": "NOT_FOUND",
+          "existence_state": "NOT_EXISTS"
+        }
+      }
+    }
+  ]
+}
