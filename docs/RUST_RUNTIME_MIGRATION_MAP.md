@@ -15,6 +15,7 @@
 | --- | --- | --- |
 | Application lifecycle | `Jarwis.py` | Central turn loop; keep Python as host until Rust replacements integrate and pass end-to-end tests. |
 | Target resolution | `target_resolver.py`, `target_resolution_models.py` | Deterministic path classification and resolution; preserve Python behavior and keep execution/authorization in existing consumers. |
+| Directory Control integration | `rust_target_resolver_bridge.py`, `Jarwis.py`, `directory_control/` | Opt-in Rust resolution only; Directory Control remains the executor and workspace-boundary authority. |
 | Brain and provider dispatch | `brains/brain.py`, `brains/brain_dispatcher.py`, `brains/cloud_brain.py`, `configuration/brain_config.json`, `configuration/brain_registry.json` | Local Ollama and cloud integrations; preserve local-first policy, provider selection, fallback and quota behavior. |
 | Working Memory | `memory/working_memory.py` | Session facts, context handoff, action evidence and persistent-memory separation; requires serialization and restart/session-isolation parity. |
 | Conversation and Project Context | `conversation/`, `configuration/project_context.json` | Entity/reference tracking and conversational context depend on Working Memory and request processing. |

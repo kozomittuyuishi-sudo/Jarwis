@@ -64,6 +64,10 @@ from preprocessor_brain import PreprocessorBrain, Domain as _PBDomain
 from target_resolution_models import ResolutionMode, ResolutionStatus, TargetType
 from target_resolution_models import ActionHint, TargetReference
 from target_resolver import TargetResolver, looks_absolute
+from rust_target_resolver_bridge import (
+    RustTargetResolverUnavailable,
+    create_target_resolver,
+)
 from quips import (
     QUIPSResult, RequestCategory, RequestUnit, RoutingDecision, UnitProcessingResult,
     DesiredOutcome,
@@ -2972,10 +2976,13 @@ def _execute_resolved_read_open(
 ) -> str:
     """Resolve explicit read/open targets before using DirectoryControl."""
     control = directory_control if directory_control is not None else DirectoryControl()
-    resolved = resolve_target_reference(
-        request_unit,
-        resolver=TargetResolver(workspace_source=control),
-    )
+    try:
+        resolved = resolve_target_reference(
+            request_unit,
+            resolver=create_target_resolver(control),
+        )
+    except RustTargetResolverUnavailable as exc:
+        return f"Jarwis: Rust target resolution is unavailable: {exc}"
     if resolved is None:
         return "Jarwis: I couldn't identify a filesystem target in that request."
     if resolved.status == ResolutionStatus.MISSING_CONTEXT:
@@ -3103,10 +3110,16 @@ def _execute_understood_filesystem_request(
         )
         request_unit = replace(request_unit, target_reference=reference)
 
-    resolved = resolve_target_reference(
-        request_unit,
-        resolver=TargetResolver(workspace_source=control),
-    )
+    try:
+        resolved = resolve_target_reference(
+            request_unit,
+            resolver=create_target_resolver(control),
+        )
+    except RustTargetResolverUnavailable as exc:
+        return fail_action(
+            "target_resolution",
+            f"Rust target resolution is unavailable: {exc}",
+        )
     if resolved is None:
         return fail_action("target_resolution", "I couldn't identify a filesystem target in that request.")
     update_action(
@@ -3138,7 +3151,13 @@ def _execute_understood_filesystem_request(
         destination_reference = request_unit.destination_reference
         if destination_reference is None:
             return fail_action("interpretation", "Please provide both the source and destination.")
-        destination = TargetResolver(workspace_source=control).resolve(destination_reference)
+        try:
+            destination = create_target_resolver(control).resolve(destination_reference)
+        except RustTargetResolverUnavailable as exc:
+            return fail_action(
+                "target_resolution",
+                f"Rust target resolution is unavailable: {exc}",
+            )
         if destination.status != ResolutionStatus.RESOLVED:
             if destination.status == ResolutionStatus.MISSING_CONTEXT:
                 return fail_action("target_resolution", "No active workspace is set. Set a workspace before using a relative target.")
