@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "component": "directory_control_create",
+  "cases": [
+    {
+      "id": "create-directory-parents",
+      "kind": "CREATE_DIRECTORY",
+      "setup": {},
+      "input": {"target": "nested/created"},
+      "expected": {"outcome": "ok", "value": {"message": "Directory created"}}
+    },
+    {
+      "id": "create-directory-unicode",
+      "kind": "CREATE_DIRECTORY",
+      "setup": {},
+      "input": {"target": "répertoire-\uD83D\uDE80"},
+      "expected": {"outcome": "ok"}
+    },
+    {
+      "id": "create-directory-existing-collision",
+      "kind": "CREATE_DIRECTORY",
+      "setup": {"directories": ["existing"]},
+      "input": {"target": "existing"}
+    },
+    {
+      "id": "create-file",
+      "kind": "CREATE_FILE",
+      "setup": {},
+      "input": {"target": "nested/report.txt", "content": "created"},
+      "expected": {"outcome": "ok", "value": {"message": "File created"}}
+    },
+    {
+      "id": "create-file-empty",
+      "kind": "CREATE_FILE",
+      "setup": {},
+      "input": {"target": "empty.txt", "content": ""},
+      "expected": {"outcome": "ok"}
+    },
+    {
+      "id": "create-file-existing-collision",
+      "kind": "CREATE_FILE",
+      "setup": {"files": {"existing.txt": "old"}},
+      "input": {"target": "existing.txt", "content": "new"}
+    },
+    {
+      "id": "create-file-target-directory",
+      "kind": "CREATE_FILE",
+      "setup": {"directories": ["folder"]},
+      "input": {"target": "folder", "content": "bad"}
+    },
+    {
+      "id": "create-file-unicode",
+      "kind": "CREATE_FILE",
+      "setup": {},
+      "input": {"target": "unicodé-\uD83D\uDE80.txt", "content": "ok"},
+      "expected": {"outcome": "ok"}
+    },
+    {
+      "id": "create-directory-absolute-contained",
+      "kind": "CREATE_DIRECTORY",
+      "setup": {},
+      "input": {"target": "${WORKSPACE}/absolute-created"},
+      "expected": {"outcome": "ok"}
+    },
+    {
+      "id": "create-file-outside",
+      "kind": "CREATE_FILE",
+      "setup": {},
+      "input": {"target": "${OUTSIDE}/outside.txt", "content": "bad"}
+    }
+  ]
+}

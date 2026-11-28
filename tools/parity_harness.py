@@ -63,6 +63,152 @@ class TargetResolutionModelsAdapter(ComponentAdapter):
         }
 
 
+class DirectoryControlReadOnlyAdapter(ComponentAdapter):
+    def prepare(self, case: Mapping[str, Any], workspace: Path) -> None:
+        setup = case.get("setup", {})
+        for directory in setup.get("directories", []):
+            _safe_fixture_path(workspace, directory).mkdir(parents=True, exist_ok=True)
+        for relative_path, contents in setup.get("files", {}).items():
+            path = _safe_fixture_path(workspace, relative_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(contents, encoding="utf-8")
+
+    def run_python(self, case: Mapping[str, Any], workspace: Path) -> Dict[str, Any]:
+        from directory_control import DirectoryControl
+
+        control = DirectoryControl()
+        control.set_directory(str(workspace))
+        data = _expand_fixture_paths(case["input"], workspace)
+        kind = case["kind"]
+        try:
+            if kind == "LIST_DIRECTORY":
+                entries = control.list_directory(
+                    data.get("target", "."),
+                    files_only=data.get("files_only", False),
+                    dirs_only=data.get("dirs_only", False),
+                )
+                return {"outcome": "ok", "value": {"entries": entries}}
+            if kind == "INSPECT_TARGET":
+                value = control.inspect_target(data["target"])
+                return {"outcome": "ok", "value": value}
+            if kind == "READ_FILE":
+                content = control.read_file(data["target"])
+                resolved = (workspace / data["target"]).resolve()
+                return {
+                    "outcome": "ok",
+                    "value": {
+                        "path": str(resolved),
+                        "content": content,
+                        "truncated": len(resolved.read_bytes()) > control.MAX_READ_BYTES
+                        if resolved.exists() else False,
+                    },
+                }
+            if kind == "NAVIGATE_DIRECTORY":
+                navigated = control.navigate_directory(data["target"])
+                return {
+                    "outcome": "ok",
+                    "value": {
+                        "actual_path": navigated,
+                        "message": "Navigation succeeded",
+                    },
+                }
+            return _error("adapter_error", "UnsupportedCase", f"unsupported kind: {kind}")
+        except Exception as error:
+            category = type(error).__name__
+            if category == "WorkspaceViolationError":
+                category = "OutsideWorkspace"
+            elif category in {"FileNotFoundInWorkspace", "WorkspaceNotFoundError"}:
+                category = "MissingTarget"
+            elif category == "NotAFileError":
+                category = "TypeMismatch"
+            elif category == "NoActiveWorkspaceError":
+                category = "NoWorkspace"
+            elif category in {"PermissionError", "OperationError"}:
+                category = "PermissionDenied"
+            else:
+                category = "ExecutionFailure"
+            return _error(category.lower(), type(error).__name__, str(error))
+
+    def rust_request(self, case: Mapping[str, Any], workspace: Path) -> Dict[str, Any]:
+        data = _expand_fixture_paths(case["input"], workspace)
+        request = {"operation": case["kind"], **data}
+        return {
+            "component": case["component"],
+            "kind": case["kind"].lower(),
+            "input": request,
+            "workspace": str(workspace),
+        }
+
+
+class DirectoryControlCreateAdapter(ComponentAdapter):
+    def prepare(self, case: Mapping[str, Any], workspace: Path) -> None:
+        for child in workspace.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+        setup = case.get("setup", {})
+        for directory in setup.get("directories", []):
+            _safe_fixture_path(workspace, directory).mkdir(parents=True, exist_ok=True)
+        for relative_path, contents in setup.get("files", {}).items():
+            path = _safe_fixture_path(workspace, relative_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(contents, encoding="utf-8")
+
+    def run_python(self, case: Mapping[str, Any], workspace: Path) -> Dict[str, Any]:
+        from directory_control import DirectoryControl
+
+        control = DirectoryControl()
+        control.set_directory(str(workspace))
+        data = _expand_fixture_paths(case["input"], workspace)
+        kind = case["kind"]
+        try:
+            if kind == "CREATE_DIRECTORY":
+                created = control.create_directory(data["target"])
+                return {
+                    "outcome": "ok",
+                    "value": {
+                        "actual_path": str(created),
+                        "message": "Directory created",
+                    },
+                }
+            if kind == "CREATE_FILE":
+                created = control.create_file(data["target"], data.get("content", ""))
+                return {
+                    "outcome": "ok",
+                    "value": {
+                        "actual_path": str(created),
+                        "message": "File created",
+                    },
+                }
+            return _error("adapter_error", "UnsupportedCase", f"unsupported kind: {kind}")
+        except Exception as error:
+            category = type(error).__name__
+            if category == "WorkspaceViolationError":
+                category = "outsideworkspace"
+            elif category == "OperationError" and "already exists" in str(error).lower():
+                category = "destinationcollision"
+            elif category in {"OperationError", "VerificationError"}:
+                category = "executionfailure"
+            elif category in {"PermissionError", "WorkspaceNotFoundError"}:
+                category = "permissiondenied"
+            elif category == "NoActiveWorkspaceError":
+                category = "noworkspace"
+            else:
+                category = "executionfailure"
+            return _error(category, type(error).__name__, str(error))
+
+    def rust_request(self, case: Mapping[str, Any], workspace: Path) -> Dict[str, Any]:
+        data = _expand_fixture_paths(case["input"], workspace)
+        request = {"operation": case["kind"], **data}
+        return {
+            "component": "directory_control_create",
+            "kind": case["kind"].lower(),
+            "input": request,
+            "workspace": str(workspace),
+        }
+
+
 class TargetResolverAdapter(ComponentAdapter):
     def prepare(self, case: Mapping[str, Any], workspace: Path) -> None:
         setup = case.get("setup", {})
@@ -154,6 +300,8 @@ class TargetResolverAdapter(ComponentAdapter):
 ADAPTERS: Dict[str, ComponentAdapter] = {
     "target_resolution_models": TargetResolutionModelsAdapter(),
     "target_resolver": TargetResolverAdapter(),
+    "directory_control_read_only": DirectoryControlReadOnlyAdapter(),
+    "directory_control_create": DirectoryControlCreateAdapter(),
 }
 
 
@@ -180,6 +328,7 @@ def _expand_fixture_paths(value: Any, workspace: Path) -> Any:
     replacements = {
         "${WORKSPACE}": str(workspace),
         "${WORKSPACE_FORWARD}": str(workspace).replace("\\", "/"),
+        "${WORKSPACE_WINDOWS}": str(workspace).replace("/", "\\"),
         "${SANDBOX}": str(sandbox),
         "${OUTSIDE}": str(sandbox / "outside"),
     }
@@ -212,7 +361,14 @@ def semantic_output(output: Any) -> Dict[str, Any]:
         return {"outcome": "invalid_adapter_output", "value": output}
     outcome = output.get("outcome")
     if outcome == "ok" and "value" in output:
-        return {"outcome": "ok", "value": output["value"]}
+        value = output["value"]
+        if (
+            isinstance(value, Mapping)
+            and isinstance(value.get("modified"), str)
+        ):
+            value = dict(value)
+            value["modified"] = value["modified"][:19]
+        return {"outcome": "ok", "value": value}
     if outcome == "error":
         error = output.get("error")
         if isinstance(error, Mapping) and isinstance(error.get("category"), str):
@@ -270,6 +426,9 @@ def _load_fixture(path: Path) -> Sequence[Mapping[str, Any]]:
     cases = fixture.get("cases")
     if not isinstance(cases, list) or not all(isinstance(case, dict) for case in cases):
         raise RuntimeError(f"parity fixture cases must be an array of objects: {path}")
+    component = fixture.get("component")
+    if isinstance(component, str):
+        cases = [dict(case, component=case.get("component", component)) for case in cases]
     return cases
 
 
@@ -348,6 +507,8 @@ def run_fixture(path: Path, selected_component: Optional[str] = None) -> int:
             try:
                 adapter.prepare(case, workspace)
                 python_output = adapter.run_python(case, workspace)
+                if component == "directory_control_create":
+                    adapter.prepare(case, workspace)
                 rust_request = adapter.rust_request(case, workspace)
             except Exception as error:
                 raise RuntimeError(f"{case_id}: adapter failed: {error}") from error

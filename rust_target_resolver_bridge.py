@@ -18,6 +18,8 @@ from target_resolver import TargetResolver
 
 
 RUST_RESOLVER_ENV = "JARWIS_RUST_TARGET_RESOLVER"
+RUST_DIRECTORY_CONTROL_ENV = "JARWIS_RUST_DIRECTORY_CONTROL"
+RUST_DIRECTORY_MUTATIONS_ENV = "JARWIS_RUST_DIRECTORY_MUTATIONS"
 
 
 class RustTargetResolverUnavailable(RuntimeError):
@@ -26,6 +28,18 @@ class RustTargetResolverUnavailable(RuntimeError):
 
 def rust_resolver_enabled() -> bool:
     return os.environ.get(RUST_RESOLVER_ENV, "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+
+
+def rust_directory_control_enabled() -> bool:
+    return os.environ.get(RUST_DIRECTORY_CONTROL_ENV, "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+
+
+def rust_directory_mutations_enabled() -> bool:
+    return os.environ.get(RUST_DIRECTORY_MUTATIONS_ENV, "").strip().lower() in {
         "1", "true", "yes", "on",
     }
 
@@ -150,3 +164,102 @@ def create_target_resolver(
         workspace_source=workspace_source,
         scope_registry=scope_registry,
     )
+
+
+class RustDirectoryControlUnavailable(RuntimeError):
+    pass
+
+
+class RustDirectoryControl:
+    def __init__(self, workspace_source: object, adapter_path: Optional[Path] = None) -> None:
+        self.workspace_source = workspace_source
+        self.adapter_path = adapter_path or find_rust_adapter()
+        if self.adapter_path is None:
+            raise RustDirectoryControlUnavailable(
+                "Rust read-only Directory Control adapter is not built."
+            )
+
+    def execute(self, request: Dict[str, object]) -> Dict[str, object]:
+        workspace = getattr(self.workspace_source, "get_active_directory", lambda: None)()
+        payload = {
+            "component": "directory_control_read_only",
+            "kind": request["operation"].lower(),
+            "input": request,
+            "workspace": workspace,
+        }
+        try:
+            completed = subprocess.run(
+                [str(self.adapter_path)],
+                input=json.dumps(payload, ensure_ascii=False) + "\n",
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise RustDirectoryControlUnavailable(
+                f"Rust read-only Directory Control failed: {error}"
+            ) from error
+        if completed.returncode != 0:
+            raise RustDirectoryControlUnavailable(
+                f"Rust read-only Directory Control exited {completed.returncode}: "
+                f"{completed.stderr.strip()}"
+            )
+        try:
+            envelope = json.loads(completed.stdout)
+        except json.JSONDecodeError as error:
+            raise RustDirectoryControlUnavailable(
+                f"Rust read-only Directory Control returned invalid JSON: {error}"
+            ) from error
+        if envelope.get("outcome") != "ok":
+            error = envelope.get("error") or {}
+            category = error.get("category") or "EXECUTION_FAILURE"
+            raise RustDirectoryControlUnavailable(
+                f"Rust read-only Directory Control {category}: "
+                f"{error}"
+            )
+        return envelope["value"]
+
+    def execute_create(self, request: Dict[str, object]) -> Dict[str, object]:
+        if not rust_directory_mutations_enabled():
+            raise RustDirectoryControlUnavailable(
+                "Rust create execution is not enabled."
+            )
+        workspace = getattr(self.workspace_source, "get_active_directory", lambda: None)()
+        payload = {
+            "component": "directory_control_create",
+            "kind": request["operation"].lower(),
+            "input": request,
+            "workspace": workspace,
+        }
+        try:
+            completed = subprocess.run(
+                [str(self.adapter_path)],
+                input=json.dumps(payload, ensure_ascii=False) + "\n",
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise RustDirectoryControlUnavailable(
+                f"Rust create execution failed: {error}"
+            ) from error
+        if completed.returncode != 0:
+            raise RustDirectoryControlUnavailable(
+                f"Rust create execution exited {completed.returncode}: "
+                f"{completed.stderr.strip()}"
+            )
+        try:
+            envelope = json.loads(completed.stdout)
+        except json.JSONDecodeError as error:
+            raise RustDirectoryControlUnavailable(
+                f"Rust create execution returned invalid JSON: {error}"
+            ) from error
+        if envelope.get("outcome") != "ok":
+            error = envelope.get("error") or {}
+            category = error.get("category") or "EXECUTION_FAILURE"
+            raise RustDirectoryControlUnavailable(
+                f"Rust create execution {category}: {error}"
+            )
+        return envelope["value"]

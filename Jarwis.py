@@ -66,7 +66,11 @@ from target_resolution_models import ActionHint, TargetReference
 from target_resolver import TargetResolver, looks_absolute
 from rust_target_resolver_bridge import (
     RustTargetResolverUnavailable,
+    RustDirectoryControl,
+    RustDirectoryControlUnavailable,
     create_target_resolver,
+    rust_directory_control_enabled,
+    rust_directory_mutations_enabled,
 )
 from quips import (
     QUIPSResult, RequestCategory, RequestUnit, RoutingDecision, UnitProcessingResult,
@@ -2770,6 +2774,7 @@ def process_input(
     _dc_intents = frozenset({
         "dc_set_directory", "dc_switch_directory", "dc_show_directory",
         "dc_clear_directory", "dc_list_directory", "dc_read_file",
+        "dc_inspect_target", "dc_navigate_directory",
         "dc_create_file", "dc_write_file", "dc_append_file",
         "dc_create_directory", "dc_move", "dc_copy", "dc_rename",
     })
@@ -2970,6 +2975,26 @@ def _store_session_response_style_instruction(
     return True
 
 
+def _execute_rust_read_only(
+    directory_control: "DirectoryControl",
+    request: dict,
+) -> Optional[dict]:
+    """Execute one approved read-only operation through Rust when opt-in."""
+    if not rust_directory_control_enabled():
+        return None
+    return RustDirectoryControl(directory_control).execute(request)
+
+
+def _execute_rust_create_mutation(
+    directory_control: "DirectoryControl",
+    request: dict,
+) -> Optional[dict]:
+    """Execute create-directory or create-file through Rust only when opted in."""
+    if not rust_directory_mutations_enabled():
+        return None
+    return RustDirectoryControl(directory_control).execute_create(request)
+
+
 def _execute_resolved_read_open(
     request_unit: RequestUnit,
     directory_control: Optional["DirectoryControl"],
@@ -2998,7 +3023,30 @@ def _execute_resolved_read_open(
     is_open_request = bool(re.match(r"^\s*open\b", request_unit.text, re.IGNORECASE))
     try:
         if is_open_request and resolved.target_type == TargetType.DIRECTORY:
-            entries = control.list_directory(resolved.resolved_path)
+            rust_result = _execute_rust_read_only(
+                control,
+                {
+                    "operation": "LIST_DIRECTORY",
+                    "target": resolved.resolved_path,
+                    "files_only": False,
+                    "dirs_only": False,
+                },
+            )
+            entries = (
+                rust_result["entries"]
+                if rust_result is not None
+                else control.list_directory(resolved.resolved_path)
+            )
+            if rust_result is not None:
+                entries = [
+                    {
+                        "name": entry["name"],
+                        "rel_path": entry["rel_path"],
+                        "type": "dir" if entry["kind"] == "dir" else "file",
+                        "size_bytes": entry["size_bytes"],
+                    }
+                    for entry in entries
+                ]
             if not entries:
                 return f"Jarwis: {resolved.resolved_path} is empty."
             lines = []
@@ -3012,10 +3060,20 @@ def _execute_resolved_read_open(
                 f"Jarwis: I couldn't determine whether {resolved.original_target!r} "
                 "is a file or directory."
             )
-        contents = control.read_file(resolved.resolved_path)
+        rust_result = _execute_rust_read_only(
+            control,
+            {"operation": "READ_FILE", "target": resolved.resolved_path},
+        )
+        contents = (
+            rust_result["content"]
+            if rust_result is not None
+            else control.read_file(resolved.resolved_path)
+        )
         return f"Jarwis: Contents of {resolved.original_target}:\n\n{contents}"
     except NoActiveWorkspaceError:
         return "Jarwis: No active workspace is set. Set a workspace before using a relative target."
+    except RustDirectoryControlUnavailable as exc:
+        return f"Jarwis: Rust read-only Directory Control unavailable: {exc}"
     except (FileNotFoundInWorkspace, NotAFileError, DirectoryControlError) as exc:
         return f"Jarwis: {exc}"
 
@@ -3224,6 +3282,8 @@ def _execute_understood_filesystem_request(
             return fail_action("execution", "No active workspace is set. Set a workspace before using a relative target.")
         except VerificationError as exc:
             return fail_action("verification", str(exc))
+        except RustDirectoryControlUnavailable as exc:
+            return fail_action("execution", f"Rust read-only Directory Control unavailable: {exc}")
         except (FileNotFoundInWorkspace, NotAFileError, DirectoryControlError) as exc:
             return fail_action("execution", str(exc))
         except Exception as exc:
@@ -3260,15 +3320,35 @@ def _execute_understood_filesystem_request(
             DesiredOutcome.OPEN_DIRECTORY,
             DesiredOutcome.DIRECTORY_CONTENTS,
         }:
-            active_directory = control.get_active_directory()
-            if active_directory is None and Path(resolved.resolved_path).is_absolute():
-                control.set_directory(resolved.resolved_path)
-                try:
-                    entries = control.list_directory(".")
-                finally:
-                    control.clear_directory()
+            rust_result = _execute_rust_read_only(
+                control,
+                {
+                    "operation": "LIST_DIRECTORY",
+                    "target": resolved.resolved_path,
+                    "files_only": False,
+                    "dirs_only": False,
+                },
+            )
+            if rust_result is not None:
+                entries = [
+                    {
+                        "name": entry["name"],
+                        "rel_path": entry["rel_path"],
+                        "type": "dir" if entry["kind"] == "dir" else "file",
+                        "size_bytes": entry["size_bytes"],
+                    }
+                    for entry in rust_result["entries"]
+                ]
             else:
-                entries = control.list_directory(resolved.resolved_path)
+                active_directory = control.get_active_directory()
+                if active_directory is None and Path(resolved.resolved_path).is_absolute():
+                    control.set_directory(resolved.resolved_path)
+                    try:
+                        entries = control.list_directory(".")
+                    finally:
+                        control.clear_directory()
+                else:
+                    entries = control.list_directory(resolved.resolved_path)
             update_action(
                 action="OPEN" if outcome == DesiredOutcome.OPEN_DIRECTORY else "LIST",
                 name=Path(resolved.resolved_path).name,
@@ -3295,8 +3375,20 @@ def _execute_understood_filesystem_request(
 
         if outcome == DesiredOutcome.NAVIGATE_DIRECTORY:
             try:
-                navigated = control.navigate_directory(resolved.resolved_path)
-                entries = control.list_directory(navigated)
+                rust_result = _execute_rust_read_only(
+                    control,
+                    {
+                        "operation": "NAVIGATE_DIRECTORY",
+                        "target": resolved.resolved_path,
+                    },
+                )
+                if rust_result is not None:
+                    navigated = rust_result["actual_path"]
+                    control.set_directory(navigated)
+                    entries = control.list_directory(navigated)
+                else:
+                    navigated = control.navigate_directory(resolved.resolved_path)
+                    entries = control.list_directory(navigated)
                 update_action(
                     action="NAVIGATE",
                     name=Path(navigated).name,
@@ -3326,14 +3418,35 @@ def _execute_understood_filesystem_request(
         if outcome in {DesiredOutcome.CREATE_FILE, DesiredOutcome.CREATE_DIRECTORY}:
             if outcome == DesiredOutcome.CREATE_FILE:
                 requested_content = interpretation.content
-                created = control.create_file(
-                    resolved.resolved_path,
-                    requested_content if requested_content is not None else "",
+                rust_result = _execute_rust_create_mutation(
+                    control,
+                    {
+                        "operation": "CREATE_FILE",
+                        "target": resolved.resolved_path,
+                        "content": requested_content if requested_content is not None else "",
+                    },
                 )
+                if rust_result is not None:
+                    created = Path(rust_result["actual_path"])
+                else:
+                    created = control.create_file(
+                        resolved.resolved_path,
+                        requested_content if requested_content is not None else "",
+                    )
                 target_type = TargetType.FILE
             else:
                 requested_content = None
-                created = control.create_directory(resolved.resolved_path)
+                rust_result = _execute_rust_create_mutation(
+                    control,
+                    {
+                        "operation": "CREATE_DIRECTORY",
+                        "target": resolved.resolved_path,
+                    },
+                )
+                if rust_result is not None:
+                    created = Path(rust_result["actual_path"])
+                else:
+                    created = control.create_directory(resolved.resolved_path)
                 target_type = TargetType.DIRECTORY
             control.verify_operation(created, must_exist=True)
             exists = created.is_file() if target_type == TargetType.FILE else created.is_dir()
@@ -3477,7 +3590,15 @@ def _execute_understood_filesystem_request(
             DesiredOutcome.FILE_CONTENT,
             DesiredOutcome.EXPLAIN_FILE,
         }:
-            content = control.read_file(resolved.resolved_path)
+            rust_result = _execute_rust_read_only(
+                control,
+                {"operation": "READ_FILE", "target": resolved.resolved_path},
+            )
+            content = (
+                rust_result["content"]
+                if rust_result is not None
+                else control.read_file(resolved.resolved_path)
+            )
             control.verify_operation(Path(resolved.resolved_path), must_exist=True)
             update_action(
                 action="READ",
@@ -3937,12 +4058,77 @@ def _handle_directory_control(
                 return "Jarwis: No active workspace was set."
             return f"Jarwis: Active workspace cleared: {previous}"
 
+        # ---- Inspect target (read-only Rust opt-in) ----------------------
+        if intent == "dc_inspect_target":
+            path = raw
+            for prefix in ("inspect ", "inspect target "):
+                if text.startswith(prefix):
+                    path = raw[len(prefix):].strip()
+                    break
+            try:
+                rust_result = _execute_rust_read_only(
+                    directory_control,
+                    {"operation": "INSPECT_TARGET", "target": path},
+                )
+                if rust_result is not None:
+                    return f"Jarwis: {rust_result}"
+                return f"Jarwis: {directory_control.inspect_target(path)}"
+            except RustDirectoryControlUnavailable as exc:
+                return f"Jarwis: Rust read-only Directory Control unavailable: {exc}"
+            except DirectoryControlError as exc:
+                return f"Jarwis: {exc}"
+
+        # ---- Navigate workspace (read-only Rust opt-in) ------------------
+        if intent == "dc_navigate_directory":
+            path = raw
+            for prefix in ("go to ", "navigate to ", "cd "):
+                if text.startswith(prefix):
+                    path = raw[len(prefix):].strip()
+                    break
+            try:
+                rust_result = _execute_rust_read_only(
+                    directory_control,
+                    {"operation": "NAVIGATE_DIRECTORY", "target": path},
+                )
+                if rust_result is not None:
+                    navigated = rust_result["actual_path"]
+                    directory_control.set_directory(navigated)
+                    return f"Jarwis: Active directory: {navigated}"
+                return f"Jarwis: Active directory: {directory_control.navigate_directory(path)}"
+            except RustDirectoryControlUnavailable as exc:
+                return f"Jarwis: Rust read-only Directory Control unavailable: {exc}"
+            except DirectoryControlError as exc:
+                return f"Jarwis: {exc}"
+
         # ---- List directory ----------------------------------------------
         if intent == "dc_list_directory":
             try:
-                entries = directory_control.list_directory()
+                rust_result = _execute_rust_read_only(
+                    directory_control,
+                    {
+                        "operation": "LIST_DIRECTORY",
+                        "target": ".",
+                        "files_only": False,
+                        "dirs_only": False,
+                    },
+                )
+                entries = (
+                    [
+                        {
+                            "name": entry["name"],
+                            "rel_path": entry["rel_path"],
+                            "type": "dir" if entry["kind"] == "dir" else "file",
+                            "size_bytes": entry["size_bytes"],
+                        }
+                        for entry in rust_result["entries"]
+                    ]
+                    if rust_result is not None
+                    else directory_control.list_directory()
+                )
             except NoActiveWorkspaceError:
                 return "Jarwis: No active workspace is set. Use 'work in <path>' to set one."
+            except RustDirectoryControlUnavailable as exc:
+                return f"Jarwis: Rust read-only Directory Control unavailable: {exc}"
             if not entries:
                 return "Jarwis: The active workspace is empty."
             lines = []
@@ -3962,8 +4148,18 @@ def _handle_directory_control(
             else:
                 path = raw
             try:
-                content = directory_control.read_file(path)
+                rust_result = _execute_rust_read_only(
+                    directory_control,
+                    {"operation": "READ_FILE", "target": path},
+                )
+                content = (
+                    rust_result["content"]
+                    if rust_result is not None
+                    else directory_control.read_file(path)
+                )
                 return f"Jarwis: Contents of {path}:\n\n{content}"
+            except RustDirectoryControlUnavailable as exc:
+                return f"Jarwis: Rust read-only Directory Control unavailable: {exc}"
             except (FileNotFoundInWorkspace, NotAFileError, DirectoryControlError) as exc:
                 return f"Jarwis: {exc}"
 

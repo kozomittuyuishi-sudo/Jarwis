@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "component": "directory_control_read_only",
+  "cases": [
+    {
+      "id": "list-root",
+      "kind": "LIST_DIRECTORY",
+      "setup": {
+        "directories": ["nested"],
+        "files": {"alpha.txt": "alpha", "nested/beta.txt": "beta"}
+      },
+      "input": {"target": ".", "files_only": false, "dirs_only": false},
+      "expected": {"outcome": "ok", "value": {"entries": [
+        {"name": "alpha.txt", "rel_path": "alpha.txt", "type": "file", "size_bytes": 5},
+        {"name": "nested", "rel_path": "nested", "type": "dir", "size_bytes": 0}
+      ]}}
+    },
+    {
+      "id": "list-empty",
+      "kind": "LIST_DIRECTORY",
+      "setup": {"directories": ["empty"]},
+      "input": {"target": "empty", "files_only": false, "dirs_only": false},
+      "expected": {"outcome": "ok", "value": {"entries": []}}
+    },
+    {
+      "id": "list-nested",
+      "kind": "LIST_DIRECTORY",
+      "setup": {"directories": ["nested"], "files": {"nested/beta.txt": "beta"}},
+      "input": {"target": "nested", "files_only": false, "dirs_only": false}
+    },
+    {
+      "id": "list-missing",
+      "kind": "LIST_DIRECTORY",
+      "setup": {},
+      "input": {"target": "missing", "files_only": false, "dirs_only": false}
+    },
+    {
+      "id": "list-outside",
+      "kind": "LIST_DIRECTORY",
+      "setup": {},
+      "input": {"target": "${OUTSIDE}", "files_only": false, "dirs_only": false}
+    },
+    {
+      "id": "inspect-file",
+      "kind": "INSPECT_TARGET",
+      "setup": {"files": {"report.txt": "hello"}},
+      "input": {"target": "report.txt"}
+    },
+    {
+      "id": "inspect-directory",
+      "kind": "INSPECT_TARGET",
+      "setup": {"directories": ["nested"], "files": {"nested/a.txt": "a"}},
+      "input": {"target": "nested"}
+    },
+    {
+      "id": "inspect-missing",
+      "kind": "INSPECT_TARGET",
+      "setup": {},
+      "input": {"target": "missing.txt"}
+    },
+    {
+      "id": "inspect-absolute-outside",
+      "kind": "INSPECT_TARGET",
+      "setup": {},
+      "input": {"target": "${OUTSIDE}/outside.txt"}
+    },
+    {
+      "id": "read-file",
+      "kind": "READ_FILE",
+      "setup": {"files": {"unicode-\u00e9.txt": "hello"}},
+      "input": {"target": "unicode-\u00e9.txt"}
+    },
+    {
+      "id": "read-missing",
+      "kind": "READ_FILE",
+      "setup": {},
+      "input": {"target": "missing.txt"}
+    },
+    {
+      "id": "read-directory-type-mismatch",
+      "kind": "READ_FILE",
+      "setup": {"directories": ["folder"]},
+      "input": {"target": "folder"}
+    },
+    {
+      "id": "navigate-relative",
+      "kind": "NAVIGATE_DIRECTORY",
+      "setup": {"directories": ["nested"]},
+      "input": {"target": "nested"}
+    },
+    {
+      "id": "navigate-dot",
+      "kind": "NAVIGATE_DIRECTORY",
+      "setup": {"directories": ["nested"]},
+      "input": {"target": "."}
+    },
+    {
+      "id": "navigate-parent",
+      "kind": "NAVIGATE_DIRECTORY",
+      "setup": {"directories": ["nested"]},
+      "input": {"target": ".."}
+    },
+    {
+      "id": "navigate-missing",
+      "kind": "NAVIGATE_DIRECTORY",
+      "setup": {},
+      "input": {"target": "missing"}
+    }
+  ]
+}

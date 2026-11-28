@@ -1,3 +1,4 @@
+use jarwis_runtime::{execute_create, execute_read_only, DirectoryExecutionRequest};
 use jarwis_runtime::{ResolvedTarget, TargetReference, TargetResolver, WorkspaceProvider};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -44,9 +45,15 @@ fn process(request: Value) -> Value {
         }
         (Some("target_resolver"), Some("path_helpers")) => process_path_helpers(input),
         (Some("target_resolver"), Some("resolve")) => process_resolver(&request, input),
+        (Some("directory_control_read_only"), Some(kind)) => {
+            process_read_only(&request, input, kind)
+        }
+        (Some("directory_control_create"), Some(kind)) => process_create(&request, input, kind),
         (component, _)
             if component != Some("target_resolution_models")
-                && component != Some("target_resolver") =>
+                && component != Some("target_resolver")
+                && component != Some("directory_control_read_only")
+                && component != Some("directory_control_create") =>
         {
             error_result(
                 "adapter_error",
@@ -150,6 +157,168 @@ fn process_resolver(request: &Value, input: Value) -> Value {
     match serde_json::to_value(resolver.resolve(&reference)) {
         Ok(value) => json!({"outcome": "ok", "value": value}),
         Err(error) => error_result("adapter_error", "serde_json::Error", error.to_string()),
+    }
+}
+
+fn python_path(path: &std::path::Path) -> String {
+    let rendered = path.to_string_lossy();
+    let rendered = rendered.strip_prefix("\\\\?\\").unwrap_or(&rendered);
+    if let Some(unc) = rendered.strip_prefix("UNC\\") {
+        format!("\\\\{unc}")
+    } else {
+        rendered.to_owned()
+    }
+}
+
+fn read_only_error_category(category: &str) -> String {
+    match category {
+        "NO_WORKSPACE" => "noworkspace",
+        "WORKSPACE_NOT_FOUND" => "missingtarget",
+        "OUTSIDE_WORKSPACE" => "outsideworkspace",
+        "MISSING_TARGET" => "missingtarget",
+        "INVALID_TARGET" => "invalidtarget",
+        "TYPE_MISMATCH" => "typemismatch",
+        "PERMISSION_DENIED" => "permissiondenied",
+        "DESTINATION_COLLISION" => "destinationcollision",
+        "UNSUPPORTED_OPERATION" => "unsupportedoperation",
+        "PARTIAL_FAILURE" => "partialfailure",
+        "EXECUTION_FAILURE" => "executionfailure",
+        "VERIFICATION_FAILURE" => "verificationfailure",
+        _ => "executionfailure",
+    }
+    .to_owned()
+}
+
+fn process_read_only(request: &Value, input: Value, _kind: &str) -> Value {
+    let operation_request = match serde_json::from_value::<DirectoryExecutionRequest>(input) {
+        Ok(request) => request,
+        Err(error) => return error_result("invalid_input", "serde_json::Error", error.to_string()),
+    };
+    let workspace = request.get("workspace").and_then(Value::as_str);
+    match execute_read_only(&operation_request, workspace) {
+        Ok(outcome) => {
+            let value = read_only_observable(outcome);
+            json!({"outcome": "ok", "value": value})
+        }
+        Err(error) => match serde_json::to_value(error) {
+            Ok(value) => {
+                let category = value
+                    .get("category")
+                    .and_then(Value::as_str)
+                    .map(read_only_error_category)
+                    .unwrap_or_else(|| "executionfailure".to_owned());
+                json!({
+                    "outcome": "error",
+                    "error": {
+                        "category": category,
+                        "detail": value
+                    }
+                })
+            }
+            Err(error) => error_result("adapter_error", "serde_json::Error", error.to_string()),
+        },
+    }
+}
+
+fn process_create(request: &Value, input: Value, _kind: &str) -> Value {
+    let operation_request = match serde_json::from_value::<DirectoryExecutionRequest>(input) {
+        Ok(request) => request,
+        Err(error) => return error_result("invalid_input", "serde_json::Error", error.to_string()),
+    };
+    let workspace = request.get("workspace").and_then(Value::as_str);
+    match execute_create(&operation_request, workspace) {
+        Ok(outcome) => match outcome {
+            jarwis_runtime::DirectoryExecutionOutcome::Success {
+                actual_path,
+                message,
+            } => json!({
+                "outcome": "ok",
+                "value": {
+                    "actual_path": actual_path.map(|path| python_path(&path)),
+                    "message": message
+                }
+            }),
+            other => json!({
+                "outcome": "adapter_error",
+                "error": format!("unexpected create outcome: {other:?}")
+            }),
+        },
+        Err(error) => {
+            let value = serde_json::to_value(error).unwrap_or_else(|_| json!({}));
+            let category = value
+                .get("category")
+                .and_then(Value::as_str)
+                .map(read_only_error_category)
+                .unwrap_or_else(|| "executionfailure".to_owned());
+            json!({
+                "outcome": "error",
+                "error": {
+                    "category": category,
+                    "detail": value
+                }
+            })
+        }
+    }
+}
+
+fn read_only_observable(outcome: jarwis_runtime::DirectoryExecutionOutcome) -> Value {
+    use jarwis_runtime::{DirectoryExecutionOutcome, TargetMetadata};
+    match outcome {
+        DirectoryExecutionOutcome::Listed { entries } => json!({
+            "entries": entries
+        }),
+        DirectoryExecutionOutcome::Inspected { metadata } => match metadata {
+            TargetMetadata::File {
+                name,
+                path,
+                extension,
+                size,
+                modified_utc,
+                readable,
+                writable,
+            } => json!({
+                "operation": "INSPECT",
+                "target_type": "file",
+                "name": name,
+                "path": python_path(&path),
+                "extension": if extension.is_empty() { String::new() } else { format!(".{extension}") },
+                "size": size,
+                "modified": modified_utc.replace('Z', "+00:00"),
+                "readable": readable,
+                "writable": writable
+            }),
+            TargetMetadata::Directory {
+                name,
+                path,
+                file_count,
+                directory_count,
+                modified_utc,
+            } => json!({
+                "operation": "INSPECT",
+                "target_type": "directory",
+                "name": name,
+                "path": python_path(&path),
+                "file_count": file_count,
+                "directory_count": directory_count,
+                "modified": modified_utc.replace('Z', "+00:00")
+            }),
+        },
+        DirectoryExecutionOutcome::Read {
+            path,
+            content,
+            truncated,
+        } => json!({
+            "path": python_path(&path),
+            "content": content,
+            "truncated": truncated
+        }),
+        DirectoryExecutionOutcome::Success {
+            actual_path,
+            message,
+        } => json!({
+            "actual_path": actual_path.map(|path| python_path(&path)),
+            "message": message
+        }),
     }
 }
 
