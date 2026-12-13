@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "component": "directory_control_move_mutations",
+  "cases": [
+    {"id":"rename-same-directory","kind":"RENAME","setup":{"files":{"old.txt":"rename"}},"input":{"source":"old.txt","destination":"new.txt"}},
+    {"id":"rename-collision","kind":"RENAME","setup":{"files":{"old.txt":"old","existing.txt":"existing"}},"input":{"source":"old.txt","destination":"existing.txt"}},
+    {"id":"rename-missing-source","kind":"RENAME","setup":{},"input":{"source":"missing.txt","destination":"new.txt"}},
+    {"id":"move-file","kind":"MOVE","setup":{"directories":["archive"],"files":{"old.txt":"move"}},"input":{"source":"old.txt","destination":"archive"}},
+    {"id":"move-across-directories","kind":"MOVE","setup":{"directories":["source","archive"],"files":{"source/item.txt":"item"}},"input":{"source":"source/item.txt","destination":"archive/item.txt"}},
+    {"id":"move-missing-source","kind":"MOVE","setup":{},"input":{"source":"missing.txt","destination":"archive.txt"}},
+    {"id":"move-outside","kind":"MOVE","setup":{"files":{"old.txt":"move"}},"input":{"source":"old.txt","destination":"${OUTSIDE}/outside.txt"}},
+    {"id":"copy-file","kind":"COPY","setup":{"files":{"source.txt":"copy"}},"input":{"source":"source.txt","destination":"copy.txt"}},
+    {"id":"copy-file-overwrite","kind":"COPY","setup":{"files":{"source.txt":"copy","existing.txt":"old"}},"input":{"source":"source.txt","destination":"existing.txt"}},
+    {"id":"copy-directory","kind":"COPY","setup":{"directories":["source","source/nested"],"files":{"source/a.txt":"a","source/nested/b.txt":"b"}},"input":{"source":"source","destination":"copy-result"}},
+    {"id":"copy-directory-collision","kind":"COPY","setup":{"directories":["source","existing"],"files":{"source/a.txt":"a"}},"input":{"source":"source","destination":"existing"}},
+    {"id":"copy-directory-descendant","kind":"COPY","setup":{"directories":["source"],"files":{"source/a.txt":"a"}},"input":{"source":"source","destination":"source/descendant"}},
+    {"id":"copy-missing-source","kind":"COPY","setup":{},"input":{"source":"missing.txt","destination":"copy.txt"}},
+    {"id":"copy-outside","kind":"COPY","setup":{"files":{"source.txt":"copy"}},"input":{"source":"source.txt","destination":"${OUTSIDE}/outside.txt"}},
+    {"id":"copy-unicode","kind":"COPY","setup":{"files":{"unicodé-🚀.txt":"unicode"}},"input":{"source":"unicodé-🚀.txt","destination":"copied.txt"}},
+    {"id":"move-unicode","kind":"MOVE","setup":{"directories":["archive"],"files":{"unicodé.txt":"unicode"}},"input":{"source":"unicodé.txt","destination":"archive"}},
+    {"id":"rename-unicode","kind":"RENAME","setup":{"files":{"oldé.txt":"unicode"}},"input":{"source":"oldé.txt","destination":"new🚀.txt"}},
+    {"id":"copy-absolute-contained","kind":"COPY","setup":{"files":{"source.txt":"copy"}},"input":{"source":"${WORKSPACE}/source.txt","destination":"${WORKSPACE}/copy.txt"}}
+  ]
+}

@@ -37,6 +37,13 @@
       "expected": {"outcome": "ok"}
     },
     {
+      "id": "create-file-newlines",
+      "kind": "CREATE_FILE",
+      "setup": {},
+      "input": {"target": "lines.txt", "content": "one\r\ntwo\nthree"},
+      "expected": {"outcome": "ok"}
+    },
+    {
       "id": "create-file-existing-collision",
       "kind": "CREATE_FILE",
       "setup": {"files": {"existing.txt": "old"}},

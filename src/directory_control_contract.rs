@@ -65,6 +65,7 @@ pub enum DirectoryExecutionRequest {
     },
     Delete {
         target: String,
+        confirmed: bool,
     },
 }
 
@@ -203,6 +204,10 @@ pub enum DirectoryExecutionError {
         operation: String,
         detail: String,
     },
+    ConfirmationRequired {
+        operation: String,
+        requested: String,
+    },
 }
 
 pub type DirectoryContractResult<T> = Result<T, DirectoryExecutionError>;
@@ -255,10 +260,10 @@ pub fn validate_contract_request(
             validate_nonempty_target(source)?;
             validate_nonempty_target(destination)
         }
-        DirectoryExecutionRequest::Delete { target } => {
-            validate_nonempty_target(target)?;
-            Err(unsupported_delete_error())
-        }
+        DirectoryExecutionRequest::Delete {
+            target,
+            confirmed: _,
+        } => validate_nonempty_target(target),
     }
 }
 
@@ -331,6 +336,10 @@ mod tests {
             DirectoryExecutionRequest::Copy {
                 source: "source.txt".to_owned(),
                 destination: "copy.txt".to_owned(),
+            },
+            DirectoryExecutionRequest::Delete {
+                target: "report.txt".to_owned(),
+                confirmed: true,
             },
         ];
 
@@ -421,15 +430,12 @@ mod tests {
     }
 
     #[test]
-    fn delete_is_explicitly_unsupported() {
+    fn delete_requires_explicit_contract_confirmation() {
         let request = DirectoryExecutionRequest::Delete {
             target: "report.txt".to_owned(),
+            confirmed: true,
         };
-
-        assert_eq!(
-            validate_contract_request(&request),
-            Err(unsupported_delete_error())
-        );
+        assert_eq!(validate_contract_request(&request), Ok(()));
     }
 
     #[test]

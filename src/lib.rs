@@ -4,6 +4,7 @@ pub mod directory_control_mutations;
 pub mod directory_control_read_only;
 pub mod error;
 pub mod logging;
+pub mod preprocessor;
 pub mod runtime;
 pub mod target_resolution;
 pub mod target_resolver;
@@ -14,7 +15,10 @@ pub use directory_control_contract::{
     DirectoryExecutionError, DirectoryExecutionOutcome, DirectoryExecutionRequest, PathPolicy,
     TargetMetadata,
 };
-pub use directory_control_mutations::execute_create;
+pub use directory_control_mutations::{
+    execute_copy, execute_create, execute_delete, execute_move, execute_rename,
+    execute_write_update,
+};
 pub use directory_control_read_only::execute_read_only;
 pub use error::RuntimeError;
 pub use runtime::{ModuleId, ModuleRegistry, Runtime};

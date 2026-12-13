@@ -20,6 +20,7 @@ from target_resolver import TargetResolver
 RUST_RESOLVER_ENV = "JARWIS_RUST_TARGET_RESOLVER"
 RUST_DIRECTORY_CONTROL_ENV = "JARWIS_RUST_DIRECTORY_CONTROL"
 RUST_DIRECTORY_MUTATIONS_ENV = "JARWIS_RUST_DIRECTORY_MUTATIONS"
+RUST_DIRECTORY_DELETE_ENV = "JARWIS_RUST_DIRECTORY_DELETE"
 
 
 class RustTargetResolverUnavailable(RuntimeError):
@@ -40,6 +41,12 @@ def rust_directory_control_enabled() -> bool:
 
 def rust_directory_mutations_enabled() -> bool:
     return os.environ.get(RUST_DIRECTORY_MUTATIONS_ENV, "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+
+
+def rust_directory_delete_enabled() -> bool:
+    return os.environ.get(RUST_DIRECTORY_DELETE_ENV, "").strip().lower() in {
         "1", "true", "yes", "on",
     }
 
@@ -104,6 +111,7 @@ class RustTargetResolver:
                 input=json.dumps(request, ensure_ascii=False) + "\n",
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 timeout=10,
                 check=False,
             )
@@ -193,6 +201,7 @@ class RustDirectoryControl:
                 input=json.dumps(payload, ensure_ascii=False) + "\n",
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 timeout=10,
                 check=False,
             )
@@ -238,6 +247,7 @@ class RustDirectoryControl:
                 input=json.dumps(payload, ensure_ascii=False) + "\n",
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 timeout=10,
                 check=False,
             )
@@ -261,5 +271,144 @@ class RustDirectoryControl:
             category = error.get("category") or "EXECUTION_FAILURE"
             raise RustDirectoryControlUnavailable(
                 f"Rust create execution {category}: {error}"
+            )
+        return envelope["value"]
+
+    def execute_write_update(self, request: Dict[str, object]) -> Dict[str, object]:
+        if not rust_directory_mutations_enabled():
+            raise RustDirectoryControlUnavailable(
+                "Rust write/update execution is not enabled."
+            )
+        workspace = getattr(self.workspace_source, "get_active_directory", lambda: None)()
+        payload = {
+            "component": "directory_control_write_update",
+            "kind": request["operation"].lower(),
+            "input": request,
+            "workspace": workspace,
+        }
+        try:
+            completed = subprocess.run(
+                [str(self.adapter_path)],
+                input=json.dumps(payload, ensure_ascii=False) + "\n",
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise RustDirectoryControlUnavailable(
+                f"Rust write/update execution failed: {error}"
+            ) from error
+        if completed.returncode != 0:
+            raise RustDirectoryControlUnavailable(
+                f"Rust write/update execution exited {completed.returncode}: "
+                f"{completed.stderr.strip()}"
+            )
+        try:
+            envelope = json.loads(completed.stdout)
+        except json.JSONDecodeError as error:
+            raise RustDirectoryControlUnavailable(
+                f"Rust write/update execution returned invalid JSON: {error}"
+            ) from error
+        if envelope.get("outcome") != "ok":
+            error = envelope.get("error") or {}
+            category = error.get("category") or "EXECUTION_FAILURE"
+            raise RustDirectoryControlUnavailable(
+                f"Rust write/update execution {category}: {error}"
+            )
+        return envelope["value"]
+
+    def execute_move_mutations(self, request: Dict[str, object]) -> Dict[str, object]:
+        if not rust_directory_mutations_enabled():
+            raise RustDirectoryControlUnavailable(
+                "Rust rename/move/copy execution is not enabled."
+            )
+        workspace = getattr(self.workspace_source, "get_active_directory", lambda: None)()
+        payload = {
+            "component": "directory_control_move_mutations",
+            "kind": request["operation"].lower(),
+            "input": request,
+            "workspace": workspace,
+        }
+        try:
+            completed = subprocess.run(
+                [str(self.adapter_path)],
+                input=json.dumps(payload, ensure_ascii=False) + "\n",
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise RustDirectoryControlUnavailable(
+                f"Rust rename/move/copy execution failed: {error}"
+            ) from error
+        if completed.returncode != 0:
+            raise RustDirectoryControlUnavailable(
+                f"Rust rename/move/copy execution exited {completed.returncode}: "
+                f"{completed.stderr.strip()}"
+            )
+        try:
+            envelope = json.loads(completed.stdout)
+        except json.JSONDecodeError as error:
+            raise RustDirectoryControlUnavailable(
+                f"Rust rename/move/copy execution returned invalid JSON: {error}"
+            ) from error
+        if envelope.get("outcome") != "ok":
+            error = envelope.get("error") or {}
+            category = error.get("category") or "EXECUTION_FAILURE"
+            raise RustDirectoryControlUnavailable(
+                f"Rust rename/move/copy execution {category}: {error}"
+            )
+        return envelope["value"]
+
+    def execute_delete(self, request: Dict[str, object]) -> Dict[str, object]:
+        if not rust_directory_delete_enabled():
+            raise RustDirectoryControlUnavailable(
+                "Rust delete execution is not enabled."
+            )
+        if request.get("confirmed") is not True:
+            raise RustDirectoryControlUnavailable(
+                "Rust delete execution confirmationrequired: explicit confirmation is required"
+            )
+        workspace = getattr(self.workspace_source, "get_active_directory", lambda: None)()
+        payload = {
+            "component": "directory_control_delete",
+            "kind": "delete",
+            "input": request,
+            "workspace": workspace,
+        }
+        try:
+            completed = subprocess.run(
+                [str(self.adapter_path)],
+                input=json.dumps(payload, ensure_ascii=False) + "\n",
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise RustDirectoryControlUnavailable(
+                f"Rust delete execution failed: {error}"
+            ) from error
+        if completed.returncode != 0:
+            raise RustDirectoryControlUnavailable(
+                f"Rust delete execution exited {completed.returncode}: "
+                f"{completed.stderr.strip()}"
+            )
+        try:
+            envelope = json.loads(completed.stdout)
+        except json.JSONDecodeError as error:
+            raise RustDirectoryControlUnavailable(
+                f"Rust delete execution returned invalid JSON: {error}"
+            ) from error
+        if envelope.get("outcome") != "ok":
+            error = envelope.get("error") or {}
+            category = error.get("category") or "EXECUTION_FAILURE"
+            raise RustDirectoryControlUnavailable(
+                f"Rust delete execution {category}: {error}"
             )
         return envelope["value"]

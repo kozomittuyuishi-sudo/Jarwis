@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "component": "directory_control_write_update",
+  "cases": [
+    {"id":"write-new-file","kind":"WRITE_FILE","setup":{},"input":{"target":"nested/new.txt","content":"hello"}},
+    {"id":"write-overwrite","kind":"WRITE_FILE","setup":{"files":{"existing.txt":"old"}},"input":{"target":"existing.txt","content":"replacement"}},
+    {"id":"write-empty","kind":"WRITE_FILE","setup":{"files":{"empty.txt":"old"}},"input":{"target":"empty.txt","content":""}},
+    {"id":"write-unicode","kind":"WRITE_FILE","setup":{},"input":{"target":"unicodé.txt","content":"héllo 🚀\nline2"}},
+    {"id":"write-large","kind":"WRITE_FILE","setup":{},"input":{"target":"large.txt","content":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}},
+    {"id":"write-newlines","kind":"WRITE_FILE","setup":{},"input":{"target":"lines.txt","content":"one\r\ntwo\nthree"}},
+    {"id":"write-outside","kind":"WRITE_FILE","setup":{},"input":{"target":"${OUTSIDE}/outside.txt","content":"bad"}},
+    {"id":"write-directory-target","kind":"WRITE_FILE","setup":{"directories":["folder"]},"input":{"target":"folder","content":"bad"}},
+    {"id":"update-existing","kind":"UPDATE_FILE","setup":{"files":{"existing.txt":"old"}},"input":{"target":"existing.txt","content":"updated"}},
+    {"id":"update-empty","kind":"UPDATE_FILE","setup":{"files":{"existing.txt":"old"}},"input":{"target":"existing.txt","content":""}},
+    {"id":"update-missing","kind":"UPDATE_FILE","setup":{},"input":{"target":"missing.txt","content":"bad"}},
+    {"id":"update-directory","kind":"UPDATE_FILE","setup":{"directories":["folder"]},"input":{"target":"folder","content":"bad"}},
+    {"id":"update-unicode","kind":"UPDATE_FILE","setup":{"files":{"unicodé.txt":"old"}},"input":{"target":"unicodé.txt","content":"updated \uD83D\uDE80"}},
+    {"id":"update-outside","kind":"UPDATE_FILE","setup":{},"input":{"target":"${OUTSIDE}/outside.txt","content":"bad"}},
+    {"id":"write-absolute-contained","kind":"WRITE_FILE","setup":{},"input":{"target":"${WORKSPACE}/absolute.txt","content":"contained"}},
+    {"id":"update-absolute-contained","kind":"UPDATE_FILE","setup":{"files":{"absolute.txt":"old"}},"input":{"target":"${WORKSPACE}/absolute.txt","content":"contained update"}}
+  ]
+}

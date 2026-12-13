@@ -28,3 +28,18 @@ Both fixtures exit `0` only when all cases match. The target-type regression fix
 - Temporary workspace paths are harness context, not model output, and are not compared. No production configuration or user data is read or written by these fixtures.
 
 The valid-contract fixture covers defaults and optional fields, drive-letter and separator variants, relative/nested/workspace-relative values, Unicode, spaces, unknown string enums, missing-required-field errors and an unresolved-target status. The regression fixture verifies Python's data-only model behavior for non-string target-type values; those values are transported unchanged, not validated or coerced.
+
+## Directory Control fixtures
+
+The current mutation fixtures use isolated temporary workspaces and cover success and failure outcomes:
+
+- `directory_control_read_only.json`: read-only inspect/list/read/navigation behavior.
+- `directory_control_create.json`: create-directory and create-file success, collisions, type errors, absolute-contained paths and outside-workspace paths.
+- `directory_control_write_update.json`: create/overwrite/empty/unicode content, missing updates, directory targets and outside-workspace protection.
+- `directory_control_move_mutations.json`: rename/move/copy files and directories, collisions, missing sources, outside destinations, descendants and Unicode paths.
+
+Mutation fixtures compare status, key presence, raw error categories, path values and resulting filesystem state. Copy cases verify content and tree outcomes. `--self-test` separately verifies mismatch detection.
+
+Delete is a Rust-only capability because the audited Python implementation does not exist. It is validated with dedicated Rust and Python integration tests rather than fabricated cross-runtime parity fixtures.
+
+`ppb_quips_contracts.json` validates serialization compatibility for the current Python `quips.RequestUnit` / `RequestUnderstanding` representation. It does not claim PPB/QUIPS algorithm parity; Phase 6C owns pipeline behavior. Absent/null distinctions and unknown classification values also have Rust unit coverage where the Python request-unit schema does not represent that extension.

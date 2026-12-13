@@ -71,6 +71,7 @@ from rust_target_resolver_bridge import (
     create_target_resolver,
     rust_directory_control_enabled,
     rust_directory_mutations_enabled,
+    rust_directory_delete_enabled,
 )
 from quips import (
     QUIPSResult, RequestCategory, RequestUnit, RoutingDecision, UnitProcessingResult,
@@ -1871,6 +1872,7 @@ def process_input(
     action_plan=None,
     session_context_facts: Optional[dict[str, str]] = None,
     cognitive_payload: Optional[dict[str, Any]] = None,
+    delete_confirmed: bool = False,
 ):
     controller = get_persona_controller()
     controller.prepare_turn(str(user_input or ""), intent)
@@ -2995,6 +2997,46 @@ def _execute_rust_create_mutation(
     return RustDirectoryControl(directory_control).execute_create(request)
 
 
+def _execute_rust_write_update_mutation(
+    directory_control: "DirectoryControl",
+    request: dict,
+) -> Optional[dict]:
+    """Execute write/update through Rust only when explicitly opted in."""
+    if not rust_directory_mutations_enabled():
+        return None
+    return RustDirectoryControl(directory_control).execute_write_update(request)
+
+
+def _execute_rust_move_mutation(
+    directory_control: "DirectoryControl",
+    request: dict,
+) -> Optional[dict]:
+    """Execute rename/move/copy through Rust only when explicitly opted in."""
+    if not rust_directory_mutations_enabled():
+        return None
+    return RustDirectoryControl(directory_control).execute_move_mutations(request)
+
+
+def _delete_confirmation_decision(answer: str) -> Optional[bool]:
+    """Classify only an explicit yes/no delete confirmation."""
+    decision = str(answer or "").strip().lower()
+    if decision in {"yes", "y", "yeah", "yep", "sure", "do it", "go ahead"}:
+        return True
+    if decision in {"no", "n", "nah", "nope", "cancel", "stop", "skip"}:
+        return False
+    return None
+
+
+def _execute_rust_delete_mutation(
+    directory_control: "DirectoryControl",
+    request: dict,
+) -> Optional[dict]:
+    """Execute delete only when the separate destructive Rust switch is opted in."""
+    if not rust_directory_delete_enabled():
+        return None
+    return RustDirectoryControl(directory_control).execute_delete(request)
+
+
 def _execute_resolved_read_open(
     request_unit: RequestUnit,
     directory_control: Optional["DirectoryControl"],
@@ -3232,17 +3274,53 @@ def _execute_understood_filesystem_request(
             )
         try:
             if outcome == DesiredOutcome.RENAME_TARGET:
-                operated = control.rename(resolved.resolved_path, destination.resolved_path)
+                rust_result = _execute_rust_move_mutation(
+                    control,
+                    {
+                        "operation": "RENAME",
+                        "source": resolved.resolved_path,
+                        "destination": destination.resolved_path,
+                    },
+                )
+                operated = (
+                    Path(rust_result["actual_path"])
+                    if rust_result is not None
+                    else control.rename(resolved.resolved_path, destination.resolved_path)
+                )
                 control.verify_operation(Path(resolved.resolved_path), must_exist=False)
                 operation_name = "RENAME"
                 source_must_remain = False
             elif outcome == DesiredOutcome.MOVE_TARGET:
-                operated = control.move(resolved.resolved_path, destination.resolved_path)
+                rust_result = _execute_rust_move_mutation(
+                    control,
+                    {
+                        "operation": "MOVE",
+                        "source": resolved.resolved_path,
+                        "destination": destination.resolved_path,
+                    },
+                )
+                operated = (
+                    Path(rust_result["actual_path"])
+                    if rust_result is not None
+                    else control.move(resolved.resolved_path, destination.resolved_path)
+                )
                 control.verify_operation(Path(resolved.resolved_path), must_exist=False)
                 operation_name = "MOVE"
                 source_must_remain = False
             else:
-                operated = control.copy(resolved.resolved_path, destination.resolved_path)
+                rust_result = _execute_rust_move_mutation(
+                    control,
+                    {
+                        "operation": "COPY",
+                        "source": resolved.resolved_path,
+                        "destination": destination.resolved_path,
+                    },
+                )
+                operated = (
+                    Path(rust_result["actual_path"])
+                    if rust_result is not None
+                    else control.copy(resolved.resolved_path, destination.resolved_path)
+                )
                 operation_name = "COPY"
                 source_must_remain = True
             control.verify_operation(operated, must_exist=True)
@@ -3288,6 +3366,61 @@ def _execute_understood_filesystem_request(
             return fail_action("execution", str(exc))
         except Exception as exc:
             return fail_action("execution", f"Rename failed: {exc}")
+
+    if outcome == DesiredOutcome.DELETE_TARGET:
+        if not rust_directory_delete_enabled():
+            return fail_action(
+                "execution",
+                "Rust delete is disabled. Set JARWIS_RUST_DIRECTORY_DELETE=1 only after "
+                "reviewing the destructive-action confirmation requirements.",
+            )
+        if not delete_confirmed:
+            return (
+                "Jarwis: CONFIRM_DELETE "
+                f"{resolved.resolved_path}"
+            )
+        try:
+            rust_result = _execute_rust_delete_mutation(
+                control,
+                {
+                    "operation": "DELETE",
+                    "target": resolved.resolved_path,
+                    "confirmed": True,
+                },
+            )
+            if rust_result is None:
+                return fail_action(
+                    "execution",
+                    "Rust delete is disabled; no Python delete executor exists.",
+                )
+            deleted = Path(rust_result["actual_path"])
+            if deleted.exists() or deleted.is_symlink():
+                raise VerificationError(
+                    f"Verification failed: delete target still exists: {deleted}"
+                )
+            update_action(
+                action="DELETE",
+                target=resolved.original_target,
+                name=deleted.name,
+                resolved_target=str(deleted),
+                resolved_path=str(deleted),
+                target_resolution=resolved.to_dict(),
+                actual_result={"path": str(deleted), "deleted": True},
+                verification_status="VERIFIED",
+                verification_evidence={"target_exists": deleted.exists()},
+                relationship=f"deleted {deleted}",
+                status="SUCCESS",
+            )
+            return f"Jarwis: Deleted: {deleted.name}"
+        except RustDirectoryControlUnavailable as exc:
+            return fail_action(
+                "execution",
+                f"Rust delete unavailable: {exc}",
+            )
+        except VerificationError as exc:
+            return fail_action("verification", str(exc))
+        except (FileNotFoundInWorkspace, NotAFileError, DirectoryControlError) as exc:
+            return fail_action("execution", str(exc))
 
     if outcome in {
         DesiredOutcome.OPEN_TARGET, DesiredOutcome.EXPLAIN_TARGET,
@@ -3497,7 +3630,18 @@ def _execute_understood_filesystem_request(
                     "target_resolution",
                     f"The referenced file no longer exists: {resolved.resolved_path}",
                 )
-            written = control.write_file(resolved.resolved_path, content)
+            rust_result = _execute_rust_write_update_mutation(
+                control,
+                {
+                    "operation": "WRITE_FILE",
+                    "target": resolved.resolved_path,
+                    "content": content,
+                },
+            )
+            if rust_result is not None:
+                written = Path(rust_result["actual_path"])
+            else:
+                written = control.write_file(resolved.resolved_path, content)
             actual_content = control.read_file(str(written))
             if actual_content != content:
                 update_action(
@@ -4596,6 +4740,7 @@ def main():
     pending_shutdown_confirmation = False
     pending_shutdown_category = False
     pending_temporary_brain_action = None
+    pending_delete_action = None
     working_memory = WorkingMemory()
     # MIGRATION NOTE: old `working_memory.default_brain = ...` attribute
     # replaced with the new decision cache API.
@@ -4687,6 +4832,28 @@ def main():
             "yes", "y", "yeah", "yep", "sure", "no", "n", "nah",
             "nope", "do it", "save it", "go ahead", "skip", "not now"
         ]
+
+        if pending_delete_action:
+            decision = _delete_confirmation_decision(cleaned_input)
+            if decision is True:
+                delete_call = pending_delete_action
+                pending_delete_action = None
+                confirmed_response = process_input(
+                    delete_confirmed=True,
+                    **delete_call,
+                )
+                print(
+                    confirmed_response
+                    if confirmed_response.startswith("Jarwis:")
+                    else "Jarwis: " + confirmed_response
+                )
+                continue
+            if decision is False:
+                pending_delete_action = None
+                print("Jarwis: Delete cancelled.")
+                continue
+            print("Jarwis: Confirm delete by answering yes or no.")
+            continue
 
         if (
             cleaned_input in confirmation_words
@@ -5115,6 +5282,36 @@ def main():
                     session_context_facts=session_context_facts,
                     cognitive_payload=cognitive_payload,
                 )
+                if isinstance(response, str) and response.startswith(
+                    "Jarwis: CONFIRM_DELETE "
+                ):
+                    pending_delete_action = {
+                        "user_input": original_input,
+                        "memory": memory,
+                        "tasks": tasks,
+                        "intent": intent,
+                        "introspection_engine": _introspection_engine,
+                        "conversation_manager": _conversation_manager,
+                        "entity_tracker": _entity_tracker,
+                        "reference_resolver": _reference_resolver,
+                        "executive_layer": _executive_layer,
+                        "brain_dispatcher": _brain_dispatcher,
+                        "response_processor": _response_processor,
+                        "adaptive_cloud_brain": _adaptive_cloud_brain,
+                        "self_info_engine": _self_info_engine,
+                        "directory_session": _directory_session,
+                        "directory_control": _directory_control,
+                        "preprocessor_brain": _preprocessor_brain,
+                        "quips_result": quips_result,
+                        "request_unit": request_unit,
+                        "working_memory": working_memory,
+                        "semantic_reasoner": _semantic_interpretation_fallback,
+                        "action_plan": action_plan,
+                        "session_context_facts": session_context_facts,
+                        "cognitive_payload": cognitive_payload,
+                    }
+                    target = response.removeprefix("Jarwis: CONFIRM_DELETE ")
+                    response = f"Jarwis: Confirm destructive deletion of '{target}'? Answer yes or no."
             if not quips_result.is_compound:
                 action_event = (
                     working_memory.get_action_for_request(request_unit)

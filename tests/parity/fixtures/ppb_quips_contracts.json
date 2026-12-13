@@ -1,0 +1,251 @@
+{
+  "version": 1,
+  "component": "ppb_quips_contracts",
+  "cases": [
+    {
+      "id": "request-unit-filesystem-reference",
+      "kind": "request_unit",
+      "input": {
+        "original_text": "read report.txt",
+        "text": "read report.txt",
+        "index": 0,
+        "is_compound": false,
+        "category": "FILE_OPERATION",
+        "intent": "READ_FILE",
+        "confidence": "high",
+        "legacy_intent": "dc_read_file",
+        "routing_decision": "LEGACY_INTENT_ROUTER",
+        "context_references": [],
+        "depends_on": [],
+        "processing_status": "PENDING",
+        "result_state": null,
+        "target_reference": {
+          "original_target": "report.txt",
+          "target_type": "FILE",
+          "scope": null,
+          "resolution_mode": "WORKSPACE_RELATIVE",
+          "action": "READ",
+          "context": {},
+          "raw_text": "read report.txt"
+        },
+        "destination_reference": null,
+        "understanding": {
+          "action": "READ",
+          "target": "report.txt",
+          "target_type": "FILE",
+          "domain": "FILESYSTEM",
+          "desired_outcome": "FILE_CONTENT",
+          "destination": null,
+          "references": [],
+          "context_requirements": [],
+          "missing_information": [],
+          "is_complete": true,
+          "semantic_reasoning_required": false,
+          "content": null
+        },
+        "original_segment": "read report.txt",
+        "connectors": []
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "original_text": "read report.txt",
+          "category": "FILE_OPERATION",
+          "target_reference": {
+            "original_target": "report.txt"
+          },
+          "destination_reference": null
+        }
+      }
+    },
+    {
+      "id": "request-unit-unknown-category-preserved",
+      "kind": "request_unit",
+      "input": {
+        "original_text": "future request",
+        "text": "future request",
+        "index": 1,
+        "is_compound": false,
+        "category": "FUTURE_CATEGORY",
+        "intent": "FUTURE_INTENT",
+        "confidence": "unknown",
+        "context_references": [],
+        "depends_on": [],
+        "processing_status": "PENDING",
+        "result_state": null,
+        "target_reference": null,
+        "destination_reference": null,
+        "understanding": null,
+        "original_segment": "future request",
+        "connectors": []
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "category": "FUTURE_CATEGORY",
+          "intent": "FUTURE_INTENT",
+          "legacy_intent": null,
+          "target_reference": null,
+          "understanding": null
+        }
+      }
+    },
+    {
+      "id": "parsed-command-unvalidated-path",
+      "kind": "parsed_command",
+      "input": {
+        "domain": "DIRECTORY",
+        "intent": "READ_FILE",
+        "target": "..\\outside.txt",
+        "source": null,
+        "destination": null,
+        "content": null,
+        "args": {},
+        "complete": true,
+        "missing_fields": []
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "domain": "DIRECTORY",
+          "intent": "READ_FILE",
+          "target": "..\\outside.txt",
+          "source": null,
+          "destination": null,
+          "content": null,
+          "complete": true
+        }
+      }
+    },
+    {
+      "id": "ppb-result-structured-null-fields",
+      "kind": "ppb_result",
+      "input": {
+        "success": true,
+        "domain": "SELF_INFO",
+        "intent": "GET_CAPABILITIES",
+        "operation": null,
+        "target": null,
+        "result": "Rust contract interfaces",
+        "error": null,
+        "error_domain": null,
+        "confidence": 1.0,
+        "requires_llm": false,
+        "metadata": {"source": "capability_registry"},
+        "timestamp": "2026-01-01T00:00:00+00:00"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "success": true,
+          "domain": "SELF_INFO",
+          "intent": "GET_CAPABILITIES",
+          "operation": null,
+          "target": null,
+          "result": "Rust contract interfaces",
+          "error": null,
+          "error_domain": null,
+          "confidence": 1.0,
+          "requires_llm": false,
+          "metadata": {"source": "capability_registry"},
+          "timestamp": "2026-01-01T00:00:00+00:00"
+        }
+      }
+    },
+    {
+      "id": "ppb-classification-and-intent-results",
+      "kind": "classification_result",
+      "input": {
+        "domain": "DIRECTORY",
+        "confidence": 0.9,
+        "reason": "explicit directory target"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "domain": "DIRECTORY",
+          "confidence": 0.9,
+          "reason": "explicit directory target"
+        }
+      }
+    },
+    {
+      "id": "ppb-intent-result",
+      "kind": "intent_result",
+      "input": {
+        "intent": "READ_FILE",
+        "confidence": 0.9,
+        "reason": "explicit file target"
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "intent": "READ_FILE",
+          "confidence": 0.9,
+          "reason": "explicit file target"
+        }
+      }
+    },
+    {
+      "id": "quips-compound-request-order",
+      "kind": "quips_result",
+      "input": {
+        "original_text": "create folder archive and list archive",
+        "is_compound": true,
+        "requests": [
+          {
+            "original_text": "create folder archive",
+            "text": "create folder archive",
+            "index": 0,
+            "is_compound": true,
+            "category": "FILE_OPERATION",
+            "intent": "CREATE_DIRECTORY",
+            "confidence": "high",
+            "legacy_intent": "dc_create_directory",
+            "routing_decision": "LEGACY_INTENT_ROUTER",
+            "context_references": [],
+            "depends_on": [],
+            "processing_status": "PENDING",
+            "result_state": null,
+            "target_reference": null,
+            "destination_reference": null,
+            "understanding": null,
+            "original_segment": "create folder archive",
+            "connectors": []
+          },
+          {
+            "original_text": "list archive",
+            "text": "list archive",
+            "index": 1,
+            "is_compound": true,
+            "category": "FILE_OPERATION",
+            "intent": "LIST_DIRECTORY",
+            "confidence": "high",
+            "legacy_intent": "dc_list_directory",
+            "routing_decision": "LEGACY_INTENT_ROUTER",
+            "context_references": [],
+            "depends_on": [0],
+            "processing_status": "PENDING",
+            "result_state": null,
+            "target_reference": null,
+            "destination_reference": null,
+            "understanding": null,
+            "original_segment": "list archive",
+            "connectors": ["and"]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "value": {
+          "request_count": 2,
+          "is_compound": true,
+          "requests": [
+            {"index": 0, "intent": "CREATE_DIRECTORY"},
+            {"index": 1, "intent": "LIST_DIRECTORY", "depends_on": [0]}
+          ]
+        }
+      }
+    }
+  ]
+}
